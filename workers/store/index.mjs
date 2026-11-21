@@ -13,6 +13,10 @@ const NS = 'stoker-app'
 const MEASUREMENT = 'stoker'
 const SESSION_TAG_KEY = 'session'
 
+// timeseries field prefix for blower 0/1 flags: unwrapped back to the blower
+// id on export by `exportSession`
+const BLOWER_FIELD_PREFIX = 'blower-'
+
 // hex form of a session key's bytes — the renderer stores it as the
 // `currentSession` config value, the worker derives it from a request
 export function toHex (bytes) {
@@ -88,8 +92,8 @@ export class Store {
         recorded.push({ name: sensor.name, tempCurrent: sensor.tc, timestamp })
       }
       for (const blower of data.stoker.blowers || []) {
-        await this.ts.insert(MEASUREMENT, tags, 'blower-' + blower.id, timestamp, blower.on ? 10 : 0)
-        recorded.push({ name: 'blower-' + blower.id, tempCurrent: blower.on ? 1 : 0, timestamp })
+        await this.ts.insert(MEASUREMENT, tags, BLOWER_FIELD_PREFIX + blower.id, timestamp, blower.on ? 10 : 0)
+        recorded.push({ name: BLOWER_FIELD_PREFIX + blower.id, tempCurrent: blower.on ? 1 : 0, timestamp })
       }
 
       await this.ts.flush()
@@ -123,6 +127,59 @@ export class Store {
 
     points.sort((a, b) => Number(a.timestamp) - Number(b.timestamp))
     return points
+  }
+
+  // JSONL export of a session: a header line with the session record, then
+  // one line per poll timestamp grouping the fields recorded by `recordStoker`
+  // (sensor name → temp, `blower-<id>` field → 0/1 unwrapped back to the
+  // blower id). `getSessionDatapoints` is tag-scoped and sorted by timestamp,
+  // so the grouping is a single pass over the points
+  async *exportSession (sessionId) {
+    const session = await this.db.get(`@${NS}/session`, { id: sessionId })
+    // exporting a deleted session still yields its datapoints: the header just
+    // drops out
+    if (session) {
+      yield JSON.stringify({
+        session: {
+          name: session.name,
+          createdOn: session.id.createdOn.toISOString()
+        }
+      })
+    }
+
+    const points = await this.getSessionDatapoints(sessionId)
+
+    let group = null
+    let groupKey = null
+
+    const flush = () => {
+      if (group === null) return null
+      const record = {
+        timestamp: new Date(groupKey).toISOString(),
+        sensors: group.sensors,
+        blowers: group.blowers
+      }
+      group = null
+      return JSON.stringify(record)
+    }
+
+    for (const point of points) {
+      const timestamp = Number(point.timestamp)
+      if (timestamp !== groupKey) {
+        const line = flush()
+        if (line !== null) yield line
+        groupKey = timestamp
+        group = { sensors: {}, blowers: {} }
+      }
+      if (point.name.startsWith(BLOWER_FIELD_PREFIX)) {
+        group.blowers[point.name.slice(BLOWER_FIELD_PREFIX.length)] = point.tempCurrent
+      } else {
+        group.sensors[point.name] = point.tempCurrent
+      }
+    }
+
+    const last = flush()
+    if (last !== null) yield last
   }
 
   // `createdOn` defaults to now, `key` is generated automatically

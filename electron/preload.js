@@ -31,5 +31,11 @@ contextBridge.exposeInMainWorld('bridge', {
   },
   writeWorkerIPC: (specifier, data) => {
     return ipcRenderer.invoke('pear:worker:writeIPC:' + specifier, data)
+  },
+  // Save renderer-held data to a real file: the main process runs a save
+  // dialog (`app:saveFile`) and does the filesystem write (`renderer/` has
+  // no Node integration, the worker never sees the export bytes)
+  saveFile: (filename, contents) => {
+    return ipcRenderer.invoke('app:saveFile', filename, contents)
   }
 })

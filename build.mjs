@@ -265,6 +265,37 @@ stoker.register({
 })
 
 stoker.register({
+  name: 'session-export-request',
+  compact: false,
+  fields: [
+    {
+      name: 'sessionId',
+      type: `@${NS}/session-id`,
+      required: true
+    }
+  ]
+})
+
+// plain request/response: the worker reads the whole session and replies
+// with its JSONL lines; a store read failure rejects the handler, which
+// hrpc turns into an error response frame the awaited client call throws.
+// New type name: hyperschema forbids removing fields, so the stream-era
+// `session-export-response` (lines/done/error) stays as schema history
+// unused by any op
+stoker.register({
+  name: 'session-export-response',
+  compact: false,
+  fields: [
+    {
+      name: 'lines',
+      type: 'string',
+      array: true,
+      required: true
+    }
+  ]
+})
+
+stoker.register({
   name: 'worker-event-request',
   compact: true,
   fields: [
@@ -400,6 +431,12 @@ rpc.register({
   name: 'edit-session',
   request: { name: `@${NS}/session-edit-request` },
   response: { name: `@${NS}/session` }
+})
+
+rpc.register({
+  name: 'export-session',
+  request: { name: `@${NS}/session-export-request` },
+  response: { name: `@${NS}/session-export-response` }
 })
 
 rpc.register({

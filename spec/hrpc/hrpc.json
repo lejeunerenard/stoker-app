@@ -1,5 +1,5 @@
 {
-  "version": 8,
+  "version": 9,
   "schema": [
     {
       "id": 0,
@@ -126,6 +126,17 @@
         "send": true
       },
       "version": 8
+    },
+    {
+      "id": 7,
+      "name": "@stoker-app/export-session",
+      "request": {
+        "name": "@stoker-app/session-export-request"
+      },
+      "response": {
+        "name": "@stoker-app/session-export-response"
+      },
+      "version": 9
     }
   ]
 }

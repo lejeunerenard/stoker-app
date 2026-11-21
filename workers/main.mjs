@@ -217,6 +217,19 @@ rpc.onSessionData(async (stream) => {
   stream.end()
 })
 
+// `export-session` is a plain request/response: the whole session is read
+// and its JSONL lines replied in one response. 
+rpc.onExportSession(async ({ sessionId }) => {
+  if (!sessionId || !sessionId.key) throw new Error('export-session request without a sessionId')
+
+  logDebug(`export-session for ${toHex(sessionId.key)}`)
+
+  const lines = []
+  for await (const line of store.exportSession(sessionId)) lines.push(line)
+
+  return { lines }
+})
+
 // the stoker starts polling on boot ensure there is a session to attribute it to
 try {
   const bootSessions = await store.getSessions()

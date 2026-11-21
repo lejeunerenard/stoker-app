@@ -28,7 +28,9 @@ const methods = new Map([
   ['@stoker-app/stoker-not-found', 10],
   [10, '@stoker-app/stoker-not-found'],
   ['@stoker-app/stoker-error', 11],
-  [11, '@stoker-app/stoker-error']
+  [11, '@stoker-app/stoker-error'],
+  ['@stoker-app/export-session', 12],
+  [12, '@stoker-app/export-session']
 ])
 
 class HRPC {
@@ -47,7 +49,8 @@ class HRPC {
       ['@stoker-app/edit-session', getEncoding('@stoker-app/session-edit-request')],
       ['@stoker-app/worker-started', getEncoding('@stoker-app/worker-started-request')],
       ['@stoker-app/stoker-not-found', getEncoding('@stoker-app/stoker-not-found-request')],
-      ['@stoker-app/stoker-error', getEncoding('@stoker-app/stoker-error-request')]
+      ['@stoker-app/stoker-error', getEncoding('@stoker-app/stoker-error-request')],
+      ['@stoker-app/export-session', getEncoding('@stoker-app/session-export-request')]
     ])
     this._responseEncodings = new Map([
       ['@stoker-app/store-get', getEncoding('@stoker-app/config-get-response')],
@@ -57,7 +60,8 @@ class HRPC {
       ['@stoker-app/apply-update', getEncoding('@stoker-app/apply-update-response')],
       ['@stoker-app/create-session', getEncoding('@stoker-app/session')],
       ['@stoker-app/delete-session', getEncoding('@stoker-app/session-delete-response')],
-      ['@stoker-app/edit-session', getEncoding('@stoker-app/session')]
+      ['@stoker-app/edit-session', getEncoding('@stoker-app/session')],
+      ['@stoker-app/export-session', getEncoding('@stoker-app/session-export-response')]
     ])
     this._rpc = new RPC(stream, async (req) => {
       const command = methods.get(req.command)
@@ -169,6 +173,10 @@ class HRPC {
     return this._callSync('@stoker-app/stoker-error', args)
   }
 
+  async exportSession (args) {
+    return this._call('@stoker-app/export-session', args)
+  }
+
   onStoreGet (responseFn) {
     this._handlers['@stoker-app/store-get'] = responseFn
   }
@@ -215,6 +223,10 @@ class HRPC {
 
   onStokerError (responseFn) {
     this._handlers['@stoker-app/stoker-error'] = responseFn
+  }
+
+  onExportSession (responseFn) {
+    this._handlers['@stoker-app/export-session'] = responseFn
   }
 
   _requestIsStream (command) {

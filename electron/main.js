@@ -2,7 +2,8 @@
 // in a Bare worker (`workers/main.js`) and relays worker IPC to the renderer.
 // Ported from the hello-pear-electron boilerplate, trimmed for this app
 // (no deep links, no store signing layers).
-const { app, BrowserWindow, ipcMain } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog } = require('electron')
+const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const PearRuntime = require('pear-runtime')
@@ -164,6 +165,50 @@ ipcMain.handle('app:afterUpdate', () => {
     app.relaunch()
   }
   app.quit()
+})
+
+// renderer-initiated save: offer the file through a native save dialog
+// (`filename` is only a default: `path.basename` keeps a session name from
+// escaping the chosen directory) and write it with the main process's fs
+ipcMain.handle('app:saveFile', async (evt, filename, contents) => {
+  const opts = {
+    title: 'Export session data',
+    defaultPath: path.basename(String(filename)) || 'session.jsonl'
+  }
+
+  // `filters` is documented as unsupported on Linux (GTK): keep it out of the
+  // GTK dialog entirely so a quirk of passing it cannot be the savePath loss
+  if (!isLinux) {
+    opts.filters = [
+      {
+        name: 'JSON Lines',
+        filters: ['jsonl']
+      }
+    ]
+  }
+
+  const result = await dialog.showSaveDialog(opts)
+
+  // GTK Linux returns the chosen path under `filePath` (mac/Windows use
+  // `savePath`); the `filePaths` fallback keeps an array-shaped platform
+  // from silently dropping the selection
+  const savePath = result.savePath ||
+    result.filePath ||
+    (result.filePaths && result.filePaths[0]) ||
+    result.path
+
+  // empty path is the real cancel signal; `canceled` has been seen set
+  // alongside a valid path on GTK dialogs, so don't let it veto a real path
+  if (!savePath) return { saved: false }
+
+  try {
+    fs.writeFileSync(savePath, contents)
+    console.log('app:saveFile: wrote', savePath)
+    return { saved: true, path: savePath }
+  } catch (err) {
+    console.log('app:saveFile: write failed:', err.message)
+    return { saved: false, error: err.message }
+  }
 })
 
 app.whenReady().then(() => {

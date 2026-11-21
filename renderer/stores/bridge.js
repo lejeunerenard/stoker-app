@@ -82,6 +82,10 @@ export function bridgeStore (state, emitter) {
         stream.on('error', (err) => onError(err && err.message ? err.message : String(err)))
       }
       return () => stream.destroy()
-    }
+    },
+    // `export-session` is a plain request/response: the worker replies with
+    // the whole session's JSONL lines in one response; hrpc rejections
+    // surface as a rejected promise on this awaited call
+    exportSession: (args) => rpc.exportSession(args)
   }
 }

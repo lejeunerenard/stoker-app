@@ -1,5 +1,5 @@
 {
-  "version": 10,
+  "version": 11,
   "schema": [
     {
       "name": "config",
@@ -596,6 +596,35 @@
           "name": "message",
           "type": "string",
           "version": 10
+        }
+      ]
+    },
+    {
+      "name": "session-export-request",
+      "namespace": "stoker-app",
+      "compact": false,
+      "flagsPosition": -1,
+      "fields": [
+        {
+          "name": "sessionId",
+          "required": true,
+          "type": "@stoker-app/session-id",
+          "version": 11
+        }
+      ]
+    },
+    {
+      "name": "session-export-response",
+      "namespace": "stoker-app",
+      "compact": false,
+      "flagsPosition": -1,
+      "fields": [
+        {
+          "name": "lines",
+          "required": true,
+          "array": true,
+          "type": "string",
+          "version": 11
         }
       ]
     }

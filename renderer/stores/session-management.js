@@ -5,10 +5,15 @@
 export function sessionManagementStore (state, emitter) {
   state.events.SESSION_DELETE = 'session:delete'
   state.events.SESSION_EDIT = 'session:edit'
+  state.events.SESSION_EXPORT = 'session:export'
 
   // The session being edited via the create-session form (set by the per-session
   // edit buttons in the session management tab)
   state.editingSession = null
+
+  // Saved path of the last session export ('' = nothing exported yet), shown
+  // by the tab under the session list
+  state.exportNote = ''
 
   emitter.on(state.events.RENDER, () => {
     // The chart.js canvas lives outside the nano-morph root (#app), so it is
@@ -115,6 +120,36 @@ export function sessionManagementStore (state, emitter) {
       emitter.emit(state.events.RENDER)
     } catch (err) {
       state.errors.push('Failed to delete session: ' + err.message)
+      emitter.emit(state.events.RENDER)
+    }
+  })
+
+  // Export a session: one `export-session` request gets the whole session's
+  // JSONL lines back from the worker, then save through
+  // the Electron save dialog (`app:saveFile` in electron/main.js)
+  emitter.on(state.events.SESSION_EXPORT, async (session) => {
+    try {
+      const { lines } = await state.rpc.exportSession({ sessionId: session.id })
+
+      const saved = await window.bridge.saveFile(
+        session.name + '.jsonl',
+        lines.length ? lines.join('\n') + '\n' : ''
+      )
+
+      if (saved.saved) {
+        state.exportNote = 'Exported ' + session.name + ' to ' + saved.path
+        emitter.emit(state.events.RENDER)
+      } else if (saved.error) {
+        state.errors.push('Failed to export session: ' + saved.error)
+        emitter.emit(state.events.RENDER)
+      } else {
+        // save dialog canceled: not an error, but render so the tab stays
+        // consistent (nothing was saved)
+        state.exportNote = 'Export canceled: nothing written'
+        emitter.emit(state.events.RENDER)
+      }
+    } catch (err) {
+      state.errors.push('Failed to export session: ' + err.message)
       emitter.emit(state.events.RENDER)
     }
   })

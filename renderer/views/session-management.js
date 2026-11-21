@@ -13,6 +13,7 @@ export function sessionManagementView (state, emit) {
   <div class="errors">
     ${state.errors.map((error) => html`<div class="error">${error}</div>`)}
   </div>
+  ${state.exportNote ? html`<div class="exported">${state.exportNote}</div>` : ''}
   <div class="session-management">
     <div class="f6 b db mb2">Sessions</div>
     <form class="pa4 black-80" onsubmit=${onSubmit} action="create-session">
@@ -39,6 +40,7 @@ export function sessionManagementView (state, emit) {
                 <td>${session.name}</td>
                 <td><button class="pa4 black-80" data-index="${i}" onclick=${onEditSession}>✎</button></td>
                 <td><button class="pa4 black-80" data-index="${i}" onclick=${onDeleteSession}>✕</button></td>
+                <td><button class="pa4 black-80" data-index="${i}" onclick=${onExportSession}>⤓</button></td>
               </tr>`
             )}
           </tbody>
@@ -72,5 +74,12 @@ export function sessionManagementView (state, emit) {
   function onDeleteSession () {
     const session = state.sessions[Number(this.dataset.index)]
     if (session) emit(state.events.SESSION_DELETE, session)
+  }
+
+  // Export a session: the store streams its datapoints over `export-session`
+  // and saves the JSONL through the Electron save dialog
+  function onExportSession () {
+    const session = state.sessions[Number(this.dataset.index)]
+    if (session) emit(state.events.SESSION_EXPORT, session)
   }
 }
