@@ -1,4 +1,8 @@
-import Chart from 'chart.js'
+// chart.js v4: `/auto` is the side-effect import that registers every
+// controller/scale/element/plugin, and the `time` scale has no bundled date
+// adapter, so `chartjs-adapter-date-fns` is imported for its `_date` override
+import Chart from 'chart.js/auto'
+import 'chartjs-adapter-date-fns'
 
 export function chartStore (_, emitter) {
   let chart = null
@@ -8,8 +12,11 @@ export function chartStore (_, emitter) {
     const ctx = canvas.getContext('2d')
     chart = new Chart(ctx, {
       type: 'line',
+      data: {
+        datasets: []
+      },
       options: {
-        tooltips: {
+        tooltip: {
           mode: 'index',
           intersect: false
         },
@@ -18,28 +25,27 @@ export function chartStore (_, emitter) {
           intersect: true
         },
         scales: {
-          xAxes: [{
+          x: {
             type: 'time'
-          }],
-          yAxes: [{
-            id: 'y-axis-0',
+          },
+          y: {
             type: 'linear',
             position: 'left'
-          }, {
-            id: 'blower-axis',
+          },
+          'blower-axis': {
             type: 'linear',
             position: 'right',
             display: false,
-            gridLines: {
+            min: 0,
+            max: 1,
+            grid: {
               display: false,
               drawOnChartArea: false
             },
             ticks: {
-              display: false,
-              min: 0,
-              max: 1
+              display: false
             }
-          }]
+          }
         }
       }
     })
@@ -68,7 +74,7 @@ export function chartStore (_, emitter) {
       clip: false,
       fill: 'start',
       borderWidth: 2,
-      lineTension: 0,
+      tension: 0,
       pointRadius: 0,
       backgroundColor: 'rgba(100, 116, 139, 0.08)',
       borderColor: 'rgba(71, 85, 105, 0.85)'

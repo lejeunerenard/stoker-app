@@ -127,7 +127,8 @@ export function stokerStore (state, emitter) {
       }
 
       if (!dataset[point.name]) dataset[point.name] = []
-      dataset[point.name].push({ x: point.timestamp, y: point.tempCurrent })
+      // chart.js's time scale takes numeric ms when `parsing` is off
+      dataset[point.name].push({ x: timestamp, y: point.tempCurrent })
     }
 
     // nothing new: no redraw, and drop the seen-window below the oldest
