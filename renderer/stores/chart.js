@@ -20,6 +20,25 @@ export function chartStore (_, emitter) {
         scales: {
           xAxes: [{
             type: 'time'
+          }],
+          yAxes: [{
+            id: 'y-axis-0',
+            type: 'linear',
+            position: 'left'
+          }, {
+            id: 'blower-axis',
+            type: 'linear',
+            position: 'right',
+            display: false,
+            gridLines: {
+              display: false,
+              drawOnChartArea: false
+            },
+            ticks: {
+              display: false,
+              min: 0,
+              max: 1
+            }
           }]
         }
       }
@@ -32,9 +51,38 @@ export function chartStore (_, emitter) {
     const color = colors[index % colors.length]
 
     return {
+      fill: false,
       backgroundColor: `rgba(${color[0]}, ${color[1]}, ${color[2]}, 0.1)`,
       borderColor: `rgba(${color[0]}, ${color[1]}, ${color[2]}, 0.9)`
     }
+  }
+
+  function isBlower (label) {
+    return label.indexOf('blower-') === 0
+  }
+
+  function blowerOptions () {
+    return {
+      yAxisID: 'blower-axis',
+      order: 1,
+      clip: false,
+      fill: 'start',
+      borderWidth: 2,
+      lineTension: 0,
+      pointRadius: 0,
+      backgroundColor: 'rgba(100, 116, 139, 0.08)',
+      borderColor: 'rgba(71, 85, 105, 0.85)'
+    }
+  }
+
+  function sensorColorIndex () {
+    let index = 0
+
+    for (const dataset of chart.data.datasets) {
+      if (!isBlower(dataset.label)) index += 1
+    }
+
+    return index
   }
 
   emitter.on('chart:clear', () => {
@@ -68,12 +116,13 @@ export function chartStore (_, emitter) {
       }
 
       if (!found) {
+        const styling = isBlower(label) ? blowerOptions() : getOptions(sensorColorIndex())
+
         const opt = Object.assign({}, {
           label,
           data: values.slice(0),
-          fill: false,
           parsing: false
-        }, getOptions(chart.data.datasets.length))
+        }, styling)
 
         chart.data.datasets.push(opt)
       }
