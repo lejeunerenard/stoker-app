@@ -1,7 +1,7 @@
 // Bare worker: hosts pear-runtime (OTA updates) and the stoker backend.
 // Ported from `src/backend/index.mjs` (the old "pearend"). Node-only APIs
 // are routed through the package.json#imports map (bare-fs, bare-http1,
-// bare-path, bare-querystring, bare-events, bare-assert).
+// bare-path, bare-events, bare-assert).
 import FramedStream from 'framed-stream'
 import path from 'path'
 import PearRuntime from 'pear-runtime'
@@ -11,7 +11,6 @@ import goodbye from 'graceful-goodbye'
 import storage from 'bare-storage'
 import StokerServer from './stoker-server.js'
 import { Store, toHex } from './store/index.mjs'
-import { BlowerControl } from './blower-control.mjs'
 import HRPC from '../spec/hrpc/index.js'
 
 console.log('Starting worker')
@@ -105,54 +104,25 @@ const logDebug = DEBUG ? (line) => console.log(line) : () => {}
 
 // The single writer into the timeseries-db overlay: one record per stoker
 // poll (measurement 'stoker', session tag, field sensor name); the renderer
-// reads it back through `session-data`. The app's own control mode for each
-// blower-assigned sensor is applied to the stoker after the poll is recorded,
-// through the probe's target temp
-const blowerControl = new BlowerControl()
-
-// pointing the app at another grill is another box: the policy knows a box by
-// probe name, and names repeat across devices
-stokerServer.on('stoker:setip', () => {
-  blowerControl.reset()
-})
-
+// reads it back through `session-data`. The session's target for each sensor is
+// seeded from the device's reported `ta` before the poll is recorded, and the
+// stoker's own name for each blower is kept as a config row
 stokerServer.on('data', async (data) => {
-  // the stoker that produced this poll: a `stoker:setip` can replace it, and
-  // control is written to the device that was read
-  const stoker = stokerServer.stoker
-
   try {
     await store.seedTargets(data)
     const stamp = new Date()
     const recorded = await store.recordStoker(data, stamp)
     logDebug(`recorded ${recorded.length} datapoints`)
 
-    const { applied, errors, decisions } = await blowerControl.apply(
-      store,
-      data,
-      (sensorId, ta) => stoker.setTarget(sensorId, ta),
-      stamp
-    )
-    for (const entry of applied) {
-      logDebug(`steered ${entry.blowerId} to ${entry.mode} (${entry.ta})`)
+    const { written, failed } = await store.recordBlowerNames(data.stoker.blowers)
+    for (const blowerId of written) {
+      logDebug(`recorded the stoker's name of ${blowerId}`)
     }
-    for (const claim of decisions) {
-      if (claim.transient !== 1) continue
-      // a transient the session opted out of is a fall the app saw and did
-      // nothing about: the wording says which, because the same poll that flips
-      // the switch off still reports the transient it read
-      if (claim.assist && claim.holdBy !== null) {
-        logDebug(`${claim.name} held the blower off for the lid since ${new Date(claim.holdAt).toISOString()}, to a bottom of ${claim.bottom}`)
-      } else {
-        logDebug(`${claim.name} read a lid transient the session left the blower alone for`)
-      }
-    }
-    for (const error of errors) {
-      // a write the stoker refused is the user's own control mode not being in
-      // effect: the renderer has to be told, its own errors are only for what
-      // it can see
-      console.log('steer error', error.message)
-      rpc.stokerError({ message: error.message })
+    for (const failure of failed) {
+      // the stats row labels that blower by its id until this row lands, so the
+      // renderer has to be told
+      console.log('blower name error', failure.message)
+      rpc.stokerError({ message: failure.message })
     }
   } catch (err) {
     console.log('record error', err)

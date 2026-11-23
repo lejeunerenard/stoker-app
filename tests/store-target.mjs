@@ -3,10 +3,7 @@ import tmpDir from 'test-tmp'
 import { Store, toHex } from '../workers/store/index.mjs'
 import {
   targetConfigKey,
-  controlConfigKey,
-  sentinelConfigKey,
-  TARGET_FIELD_PREFIX,
-  CONTROL_FIELD_PREFIX
+  TARGET_FIELD_PREFIX
 } from '../field-names.mjs'
 import StokerII from 'mock-rocks-bbq-stokerii'
 
@@ -68,7 +65,6 @@ test('store - app target series', async (t) => {
   await store.seedTargets(poll)
   t.is(await store.get(targetConfigKey(sessionHex, 'BGE_Temp')), 225.25, 'device target seeded once')
   t.is(await store.get(targetConfigKey(sessionHex, 'Ambient')), null, 'probe without a target is not seeded')
-  t.is(await store.get(controlConfigKey(sessionHex, 'BGE_Temp')), null, 'control mode is unset until the form sets it')
 
   const first = await store.recordStoker(poll, clock())
   t.is(first.length, 4, 'two sensors, one target, one blower flag')
@@ -130,7 +126,6 @@ test('store - app target series', async (t) => {
   t.equal('Ambient' in firstLine.targets, false, 'a probe with no target has no target entry')
   t.equal(firstLine.sensors.BGE_Temp, 210, 'sensor temps keep their own map')
   t.equal(`${TARGET_FIELD_PREFIX}BGE_Temp` in firstLine.sensors, false, 'target field does not leak into sensors')
-  t.equal(`${CONTROL_FIELD_PREFIX}BGE_Temp` in firstLine.sensors, false, 'control mode never reaches the ledger')
   t.equal('targets' in firstLine.blowers, false, 'targets do not leak into blowers')
 
   const secondLine = JSON.parse(lines[2])
@@ -146,15 +141,12 @@ test('store - app target series', async (t) => {
   for await (const line of store.exportSession(seeded.id)) seededLines.push(line)
   t.is(JSON.parse(seededLines[1]).targets.BGE_Temp, 225.3, 'seeded session exports the device target it seeded')
 
-  // a probe the app is driving reports the sentinel as its target: that is the
-  // control channel, so a new session cannot seed a target from it, and the
-  // sentinel row says so just as much after a worker restart
-  await store.set(sentinelConfigKey('BGE_Temp'), 225.25)
-  const steered = await store.createSession({ name: 'steered session' })
-  const steeredHex = toHex(steered.id.key)
-  await store.set('currentSession', steeredHex)
-  t.is(await store.seedTargets(stoker.config()), 0, 'a steered probe seeds no target')
-  t.is(await store.get(targetConfigKey(steeredHex, 'BGE_Temp')), null, 'the new session has no target until the form sets one')
+  const switched = await store.createSession({ name: 'switched session' })
+  const switchedHex = toHex(switched.id.key)
+  await store.set('currentSession', switchedHex)
+  t.is(await store.seedTargets(stoker.config()), 1, 'a new session seeds its own target from the device report')
+  t.is(await store.get(targetConfigKey(switchedHex, 'BGE_Temp')), 225.25, 'and the row is scoped to that session alone')
+  t.is(await store.get(targetConfigKey(sessionHex, 'BGE_Temp')), 250, 'leaving the session it was seeded for keeps its own edited target')
 
   await store.db.close()
 })

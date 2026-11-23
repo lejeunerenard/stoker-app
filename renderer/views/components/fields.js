@@ -57,7 +57,7 @@ function checkboxField (name, label, value, attributes, opts) {
 `, opts)
 }
 
-export function selectField (name, label, options, attributes, selected = [], opts) {
+function selectField (name, label, options, attributes, selected = [], opts) {
   const combinedAttributes = Object.assign({}, {
     class: defaultInputClasses
   }, attributes)

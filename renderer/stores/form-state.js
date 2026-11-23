@@ -1,9 +1,9 @@
-import { TARGET_FIELD_PREFIX, CONTROL_FIELD_PREFIX, LID_ASSIST_FIELD_PREFIX, LID_PROBE_FIELD_PREFIX } from '../../field-names.mjs'
+import { TARGET_FIELD_PREFIX } from '../../field-names.mjs'
 
 export function formStore (state, emitter) {
-  // `target-`/`control-` are per-sensor fields, the sensor name is the suffix,
-  // so they cannot be declared up front like the static keys below
-  const dynamicKeyPrefixes = [TARGET_FIELD_PREFIX, CONTROL_FIELD_PREFIX, LID_ASSIST_FIELD_PREFIX, LID_PROBE_FIELD_PREFIX]
+  // `target-` is a per-sensor field, the sensor name is the suffix, so it
+  // cannot be declared up front like the static keys below
+  const dynamicKeyPrefixes = [TARGET_FIELD_PREFIX]
 
   state = Object.assign(state, {
     formState: {

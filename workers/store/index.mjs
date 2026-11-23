@@ -3,7 +3,7 @@ import CorestoreStorage from 'hypercore-storage'
 import assert from 'assert'
 import def from '../../spec/hyperdb/index.js'
 import Timeseries from 'timeseries-db'
-import { BLOWER_FIELD_PREFIX, TARGET_FIELD_PREFIX, LID_TRANSIENT_FIELD_PREFIX, targetConfigKey, sentinelConfigKey } from '../../field-names.mjs'
+import { BLOWER_FIELD_PREFIX, TARGET_FIELD_PREFIX, targetConfigKey, blowerNameConfigKey } from '../../field-names.mjs'
 
 const NS = 'stoker-app'
 
@@ -18,6 +18,12 @@ const SESSION_TAG_KEY = 'session'
 // `currentSession` config value, the worker derives it from a request
 export function toHex (bytes) {
   return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+function errorMessage (err) {
+  if (err instanceof Error) return err.code ? `${err.code} ${err.message}` : err.message
+
+  return String(err)
 }
 
 // queue links swallow errors so a failed write cannot poison later links
@@ -82,10 +88,7 @@ export class Store {
   // inside its own write-queue link — a target queued ahead of it wins, and the
   // poll queued after it already sees it. nothing is awaited above the `dbWrite`
   // call, which is what queues this link in call order: keep it that way or the
-  // ordering against a queued `recordStoker` silently stops holding. a probe the
-  // app is steering reports the sentinel as its `ta`, which is the control
-  // channel and not a target: that pair is left unseeded and re-consulted, since
-  // the sentinel row says so just as much after a worker restart
+  // ordering against a queued `recordStoker` silently stops holding
   async seedTargets (data) {
     let seeded = 0
 
@@ -104,9 +107,6 @@ export class Store {
           this.targetSeeded.add(seen)
           continue
         }
-
-        const steered = await this.configGet(sentinelConfigKey(sensor.name))
-        if (steered && steered.value === sensor.ta) continue
 
         await this.db.insert(`@${NS}/config`, { key, value: sensor.ta })
         this.targetSeeded.add(seen)
@@ -157,37 +157,6 @@ export class Store {
     })
   }
 
-  // The lid transient the app decided for one poll, recorded beside it: what the
-  // chart shades and what the blower disclosure reads. `0` is recorded as well as
-  // `1`, because a series that only carries the polls a hold was open draws its
-  // band across the gap between two events rather than to the end of the first
-  // one. One link of its own after `recordStoker` for the same poll: the points
-  // land in a later batch at the timestamp that poll was recorded at, which the
-  // session read sorts together and `exportSession` groups onto one line. `sessionKey`
-  // is handed in by the caller that read the decisions for it, so the transient is
-  // tagged with the session those decisions belong to rather than whatever session
-  // is current when this link runs
-  async recordLidTransient (claims, timestamp = new Date(), sessionKey = null) {
-    if (!claims.length) return []
-
-    const recorded = []
-
-    return this.dbWrite(async () => {
-      const tag = sessionKey === null ? await this.sessionKey() : sessionKey
-      const tags = tag
-        ? [{ key: SESSION_TAG_KEY, value: tag }]
-        : []
-
-      for (const claim of claims) {
-        await this.ts.insert(MEASUREMENT, tags, LID_TRANSIENT_FIELD_PREFIX + claim.name, timestamp, claim.transient ? 10 : 0)
-        recorded.push({ name: LID_TRANSIENT_FIELD_PREFIX + claim.name, tempCurrent: claim.transient ? 1 : 0, timestamp })
-      }
-
-      await this.ts.flush()
-      return recorded
-    })
-  }
-
   // All datapoints for a session: a series-ids prefix scan by (measurement,
   // session tag), then one range scan per field on series-data. `since` is an
   // inclusive lower bound in the query (the identity-only `lte` bound is open
@@ -218,9 +187,8 @@ export class Store {
 
   // JSONL export of a session: a header line with the session record, then
   // one line per poll timestamp grouping the fields recorded by `recordStoker`
-  // and `recordLidTransient` (sensor name → temp, `target-<name>` → target,
-  // `blower-<id>` → 0/1 unwrapped back to the blower id, `lid-transient-<name>`
-  // → the 0/1 the app saw, unwrapped back to the sensor name)
+  // (sensor name → temp, `target-<name>` → target, `blower-<id>` → 0/1 unwrapped
+  // back to the blower id)
   async *exportSession (sessionId) {
     const session = await this.db.get(`@${NS}/session`, { id: sessionId })
     // exporting a deleted session still yields its datapoints: the header just
@@ -245,8 +213,7 @@ export class Store {
         timestamp: new Date(groupKey).toISOString(),
         sensors: group.sensors,
         targets: group.targets,
-        blowers: group.blowers,
-        lidTransients: group.lidTransients
+        blowers: group.blowers
       }
       group = null
       return JSON.stringify(record)
@@ -258,14 +225,12 @@ export class Store {
         const line = flush()
         if (line !== null) yield line
         groupKey = timestamp
-        group = { sensors: {}, targets: {}, blowers: {}, lidTransients: {} }
+        group = { sensors: {}, targets: {}, blowers: {} }
       }
       if (point.name.startsWith(BLOWER_FIELD_PREFIX)) {
         group.blowers[point.name.slice(BLOWER_FIELD_PREFIX.length)] = point.tempCurrent
       } else if (point.name.startsWith(TARGET_FIELD_PREFIX)) {
         group.targets[point.name.slice(TARGET_FIELD_PREFIX.length)] = point.tempCurrent
-      } else if (point.name.startsWith(LID_TRANSIENT_FIELD_PREFIX)) {
-        group.lidTransients[point.name.slice(LID_TRANSIENT_FIELD_PREFIX.length)] = point.tempCurrent
       } else {
         group.sensors[point.name] = point.tempCurrent
       }
@@ -325,9 +290,10 @@ export class Store {
     })
   }
 
-  // `@stoker-app/config` row access: only ever called from inside a write-queue
-  // link, where every earlier queued write has already committed — that is what
-  // makes a read-then-write pair atomic against a queued write racing the seed
+  // `@stoker-app/config` row access. A read-then-write pair that has to see
+  // every earlier queued write runs inside a write-queue link, where they have
+  // already committed: that is what keeps a queued target ahead of the seed from
+  // being walked over. `get` outside a link is for rows nothing else races
   async configGet (key) {
     return await this.db.get(`@${NS}/config`, { key })
   }
@@ -335,6 +301,21 @@ export class Store {
   async configSet (key, value) {
     await this.db.insert(`@${NS}/config`, { key, value })
     await this.db.flush()
+  }
+
+  // watchers run after the commit and outside the queue link (a watcher that
+  // wrote to the store would deadlock behind its own link); a throwing watcher
+  // must not reject the write
+  notifyWatchers (key, value, existing) {
+    if (!(key in this.watchers)) return
+
+    for (const fn of this.watchers[key]) {
+      try {
+        fn(value, existing ? existing.value : null)
+      } catch (err) {
+        console.log('config watcher error', err)
+      }
+    }
   }
 
   async set (key, value) {
@@ -347,44 +328,57 @@ export class Store {
       return true
     })
 
-    // watchers run after the commit and outside the queue link (a watcher
-    // that wrote to the store would deadlock behind its own link); a throwing
-    // watcher must not reject `set`
     return committed.then(() => {
-      if (key in this.watchers) {
-        for (const fn of this.watchers[key]) {
-          try {
-            fn(value, existing ? existing.value : null)
-          } catch (err) {
-            console.log('config watcher error', err)
-          }
-        }
-      }
+      this.notifyWatchers(key, value, existing)
 
       return true
     })
   }
 
-  // one link on the write queue reads the current session and derives the keys
-  // to read from it, so a session switch or target edit queued ahead has
-  // committed and one queued behind cannot be half-seen. `keyFn` gets the session
-  // key (null when there is none) and returns the keys to read
-  async snapshot (keyFn) {
-    const values = {}
+  // a config row written only when it does not already carry the value: the
+  // read and the write share one queue link, so a row some earlier link wrote
+  // is already visible here and an overlapping poll cannot re-write it
+  async setIfChanged (key, value) {
+    let existing = null
+    let changed = false
 
-    return this.dbWrite(async () => {
-      const session = await this.configGet('currentSession')
-      const sessionKey = session && session.value !== '' ? session.value : null
+    const committed = this.dbWrite(async () => {
+      existing = await this.configGet(key)
+      if (existing !== null && existing.value === value) return false
 
-      values.sessionKey = sessionKey
+      changed = true
+      await this.configSet(key, value)
 
-      for (const key of sessionKey === null ? [] : keyFn(sessionKey)) {
-        const entry = await this.configGet(key)
-        values[key] = entry ? entry.value : null
-      }
-
-      return values
+      return true
     })
+
+    return committed.then(() => {
+      if (changed) this.notifyWatchers(key, value, existing)
+
+      return changed
+    })
+  }
+
+  async recordBlowerNames (blowers) {
+    const written = []
+    const failed = []
+
+    for (const blower of blowers || []) {
+      if (!blower.id || blower.name === undefined || blower.name === null) continue
+
+      const key = blowerNameConfigKey(blower.id)
+
+      try {
+        if (await this.setIfChanged(key, blower.name)) written.push(blower.id)
+      } catch (err) {
+        failed.push({
+          blowerId: blower.id,
+          message: `the name ${blower.id} is called by could not be recorded: ${errorMessage(err)}`
+        })
+      }
+    }
+
+    return { written, failed }
   }
 
   async get (key) {

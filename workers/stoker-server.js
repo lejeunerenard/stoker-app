@@ -11,9 +11,8 @@ class StokerServer extends EventEmitter {
     this.pollPeriod = 5 * 1000
 
     this.on('stoker:setip', (ip) => {
-      // the stoker is POSTed to, so an address the user typed is not a licence
-      // to connect wherever it points: anything but a `dotted quad[:port]` never
-      // becomes a request
+      // the address the user typed is the one a poll is fetched from, so
+      // anything but a `dotted quad[:port]` never becomes a request
       if (!stokerAddress(ip)) {
         this.emit('stoker:error', {
           message: `Stoker ip ${ip} is not an address`

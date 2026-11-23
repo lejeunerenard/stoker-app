@@ -1,6 +1,6 @@
-// The stoker is written to, not only read: what the app connects to is the
-// address the user typed, and a POST carries the configuration that runs the
-// blower, so anything that is not a `host:port` address never reaches a request
+// what the app connects to is the address the user typed, and the poll is a
+// request to that host, so anything that is not a `dotted quad[:port]` address
+// never reaches a request
 module.exports = {
   stokerAddress: function (ip) {
     if (typeof ip !== 'string') return false

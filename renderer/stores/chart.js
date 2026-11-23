@@ -1,6 +1,6 @@
 import Chart from 'chart.js/auto'
 import 'chartjs-adapter-date-fns'
-import { isBlowerField, isTargetField, isLidTransientField } from '../../field-names.mjs'
+import { isBlowerField, isTargetField } from '../../field-names.mjs'
 
 export function chartStore (_, emitter) {
   let chart = null
@@ -61,11 +61,10 @@ export function chartStore (_, emitter) {
     }
   }
 
-  // the fields the colour rotation is for: a blower flag, an app target and a
-  // lid transient each get their own styling and none of them burns a sensor
-  // colour
+  // the fields the colour rotation is for: a blower flag and an app target each
+  // get their own styling and neither of them burns a sensor colour
   function isSensor (label) {
-    return !isBlowerField(label) && !isTargetField(label) && !isLidTransientField(label)
+    return !isBlowerField(label) && !isTargetField(label)
   }
 
   function blowerOptions () {
@@ -79,23 +78,6 @@ export function chartStore (_, emitter) {
       pointRadius: 0,
       backgroundColor: 'rgba(100, 116, 139, 0.08)',
       borderColor: 'rgba(71, 85, 105, 0.85)'
-    }
-  }
-
-  // where the app saw a lid transient: the same 0..1 axis the blower runs on,
-  // because the two are read against each other - a band with the blower line
-  // still on over it is the disagreement the worker reported. Stepped because
-  // the flag is a state held between polls, not a value crossed through
-  function lidTransientOptions () {
-    return {
-      yAxisID: 'blower-axis',
-      order: 3,
-      stepped: true,
-      fill: 'start',
-      borderWidth: 1,
-      pointRadius: 0,
-      backgroundColor: 'rgba(190, 40, 40, 0.16)',
-      borderColor: 'rgba(160, 40, 40, 0.45)'
     }
   }
 
@@ -156,11 +138,9 @@ export function chartStore (_, emitter) {
       if (!found) {
         const styling = isBlowerField(label)
           ? blowerOptions()
-          : isLidTransientField(label)
-            ? lidTransientOptions()
-            : isTargetField(label)
-              ? targetOptions()
-              : getOptions(sensorColorIndex())
+          : isTargetField(label)
+            ? targetOptions()
+            : getOptions(sensorColorIndex())
 
         const opt = Object.assign({}, {
           label,

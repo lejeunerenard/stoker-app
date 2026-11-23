@@ -1,4 +1,4 @@
-import { isSensorField, isBlowerField, blowerFieldId, targetConfigKey, controlConfigKey, lidAssistConfigKey, lidProbeConfigKey, blowerNameConfigKey, TARGET_FIELD_PREFIX, CONTROL_FIELD_PREFIX, LID_ASSIST_FIELD_PREFIX, LID_PROBE_FIELD_PREFIX, CONTROL_MODES, LID_ASSIST_MODES } from '../../field-names.mjs'
+import { isSensorField, isBlowerField, blowerFieldId, targetConfigKey, blowerNameConfigKey, TARGET_FIELD_PREFIX } from '../../field-names.mjs'
 import { stokerAddress } from '../../stoker-address.js'
 const { toHex } = require('b4a')
 
@@ -13,22 +13,13 @@ export function stokerStore (state, emitter) {
     errors: [],
     sessions: [],
     sessionID: null,
-    // current session key's hex: the prefix target + control modes are stored
+    // current session key's hex: the prefix this session's targets are stored
     // under, and the tag the worker records this session's datapoints with
     sessionHex: null,
-    // sensor name → app target: the app owns the target, the stoker's reported
-    // `ta` is its control channel, not the cook's target
+    // sensor name → app target: the app owns the target and records it as its
+    // own series; what the stoker reports as `ta` is its own targeting and is
+    // only ever read
     targets: {},
-    // sensor name → `auto` | `on` | `off`, `auto` leaves the stoker's own
-    // targeting alone and is what writes nothing to the device
-    control: {},
-    // blower id → `off` | `assist`: holding a blower off on a lid heuristic
-    // means writing to the device, so it is opt-in per session and per blower
-    assist: {},
-    // blower id -> the food probe its assist compares the box's fall against,
-    // named by the settings form: the probe usually reports no blower at all,
-    // naming it is all the configuration it needs
-    lidProbe: {},
     // blower id → the name the stoker calls it: the ids cross the chart and the
     // stats rows, the names only cross when the worker recorded this row
     blowerNames: {},
@@ -41,8 +32,8 @@ export function stokerStore (state, emitter) {
     // timestamp → field names already delivered at it, kept to the backfill
     // window so the re-requested overlap dedupes in bounded memory
     chartSeen: null,
-    // sensor names whose target + control mode have already been asked for this
-    // session
+    // what has already been asked for this session: a sensor name by itself is
+    // its target row, a blower name row is asked for as `name:<blower id>`
     configAsked: new Set(),
     // chart route rendering? `chart:enable`/`chart:disable` from the views set
     // it: the stream only stays open while it is true
@@ -76,9 +67,7 @@ export function stokerStore (state, emitter) {
     state.latest = {}
     state.lastUpdate = null
     state.targets = {}
-    state.control = {}
-    state.assist = {}
-    state.lidProbe = {}
+    state.blowerNames = {}
     state.configAsked = new Set()
     state.chartCursor = null
     state.chartSeen = new Map()
@@ -95,8 +84,8 @@ export function stokerStore (state, emitter) {
     if (state.errors.indexOf(message) === -1) state.errors.push(message)
   }
 
-  // a sensor's target + control mode are only read the first time the session
-  // sees that sensor, the poll that carried it is what names it
+  // a sensor's target is only read the first time the session sees that sensor,
+  // the poll that carried it is what names it
   function readSensorConfig (sensorName) {
     if (state.sessionHex === null) return
 
@@ -109,51 +98,14 @@ export function stokerStore (state, emitter) {
       state.targets[sensorName] = value
     })
     emitter.emit('store:get', targetKey)
-
-    const controlKey = controlConfigKey(sessionHex, sensorName)
-    emitter.once('store:get:' + controlKey, (value) => {
-      if (state.sessionHex !== sessionHex) return
-      state.control[sensorName] = value === null ? 'auto' : value
-      emitter.emit(state.events.RENDER)
-    })
-    emitter.emit('store:get', controlKey)
-  }
-
-  // the lid switch belongs to a blower: a blower runs if ANY probe assigned to it
-  // reads under its target, so the hold is one switch for all of them, and the
-  // food probe it compares the fall against is a blower fact read alongside it
-  function readBlowerAssist (blowerId) {
-    if (state.sessionHex === null) return
-
-    state.configAsked.add(`blower:${blowerId}`)
-
-    const sessionHex = state.sessionHex
-    const assistKey = lidAssistConfigKey(sessionHex, blowerId)
-    emitter.once('store:get:' + assistKey, (value) => {
-      if (state.sessionHex !== sessionHex) return
-      state.assist[blowerId] = value === null ? 'off' : value
-      emitter.emit(state.events.RENDER)
-    })
-    emitter.emit('store:get', assistKey)
-
-    // the reference row names a probe seen by the session, usually one with no
-    // blower of its own: reading it back is a probe name, nothing else about
-    // that probe is asked for here, it owns no target or control of its own
-    const probeKey = lidProbeConfigKey(sessionHex, blowerId)
-    emitter.once('store:get:' + probeKey, (value) => {
-      if (state.sessionHex !== sessionHex) return
-      state.lidProbe[blowerId] = value
-      emitter.emit(state.events.RENDER)
-    })
-    emitter.emit('store:get', probeKey)
   }
 
   // what the stoker calls a blower: the ids cross the chart as `blower-<id>`
   // series fields, the name only crosses when the worker recorded the row, so
-  // until then the settings form and the stats row say the id. The asked marker
-  // is set once a name is found, because the row the worker writes for the poll
-  // that first mentioned this blower lands right behind this read, and a name
-  // that is not there yet is not a name this session has settled on
+  // until then the stats row says the id. The asked marker is set once a name is
+  // found, because the row the worker writes for the poll that first mentioned
+  // this blower lands right behind this read, and a name that is not there yet
+  // is not a name this session has settled on
   function readBlowerName (blowerId) {
     const nameKey = blowerNameConfigKey(blowerId)
     emitter.once('store:get:' + nameKey, (name) => {
@@ -195,61 +147,6 @@ export function stokerStore (state, emitter) {
         continue
       }
 
-      if (key.indexOf(CONTROL_FIELD_PREFIX) === 0) {
-        if (value === '') continue
-        if (CONTROL_MODES.indexOf(value) === -1) {
-          state.errors.push(`Control mode ${value} is not one of ${CONTROL_MODES.join(', ')}`)
-          continue
-        }
-        if (state.sessionHex === null) {
-          state.errors.push('No session to set a control mode on')
-          continue
-        }
-
-        const sensorName = key.slice(CONTROL_FIELD_PREFIX.length)
-        state.control[sensorName] = value
-        emitter.emit('store:set', controlConfigKey(state.sessionHex, sensorName), value)
-        continue
-      }
-
-      if (key.indexOf(LID_ASSIST_FIELD_PREFIX) === 0) {
-        if (value === '') continue
-        if (LID_ASSIST_MODES.indexOf(value) === -1) {
-          state.errors.push(`Lid assist ${value} is not one of ${LID_ASSIST_MODES.join(', ')}`)
-          continue
-        }
-        if (state.sessionHex === null) {
-          state.errors.push('No session to set the lid assist on')
-          continue
-        }
-
-        const blowerId = key.slice(LID_ASSIST_FIELD_PREFIX.length)
-        state.assist[blowerId] = value
-        emitter.emit('store:set', lidAssistConfigKey(state.sessionHex, blowerId), value)
-        continue
-      }
-
-      if (key.indexOf(LID_PROBE_FIELD_PREFIX) === 0) {
-        if (value === '') continue
-
-        // the reference is named by probe name, not by an assignment: any probe
-        // the session has seen can be one, a meat probe with no blower included,
-        // which is what makes the row nameable at all
-        if (state.latest[value] === undefined || !isSensorField(value)) {
-          state.errors.push(`Lid probe ${value} is not a probe this session has seen`)
-          continue
-        }
-        if (state.sessionHex === null) {
-          state.errors.push('No session to set the lid probe on')
-          continue
-        }
-
-        const blowerId = key.slice(LID_PROBE_FIELD_PREFIX.length)
-        state.lidProbe[blowerId] = value
-        emitter.emit('store:set', lidProbeConfigKey(state.sessionHex, blowerId), value)
-        continue
-      }
-
       if (formKeys.indexOf(key) !== -1) {
         if (key === 'stokerIP') {
           if (value === '') continue
@@ -277,7 +174,7 @@ export function stokerStore (state, emitter) {
   })
 
   // generic error from the stoker: the worker's message is what says what failed,
-  // and a failed write is the user's own control mode not being in effect
+  // as the renderer only ever sees the poll request the failure happened on
   emitter.on('stoker:error', (error) => {
     addError(error && error.message ? error.message : `Stoker at ${state.stokerIP} returned an unexpected response`)
     emitter.emit(state.events.RENDER)
@@ -345,7 +242,6 @@ export function stokerStore (state, emitter) {
 
       const blowerId = isBlowerField(point.name) ? blowerFieldId(point.name) : null
       if (blowerId !== null) {
-        if (!state.configAsked.has(`blower:${blowerId}`)) readBlowerAssist(blowerId)
         if (!state.configAsked.has(`name:${blowerId}`)) readBlowerName(blowerId)
       } else if (isSensorField(point.name) && !state.configAsked.has(point.name)) {
         readSensorConfig(point.name)
