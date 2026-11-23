@@ -1,4 +1,5 @@
 import html from 'choo/html'
+import { isSensorField, isBlowerField, blowerFieldId } from '../../field-names.mjs'
 
 function zeroPad (number) {
   const padding = number < 10 ? '0' : ''
@@ -6,8 +7,9 @@ function zeroPad (number) {
 }
 
 // Reads the stoker store's `latest` map (field name → datapoint) and
-// `lastUpdate`. Blowers are fields named `blower-<id>` with 0/1 values
-// (timeseries-db stores ints; temps are scaled ×10 on write, ÷10 on read)
+// `lastUpdate`. Sensors are the fields that are neither a blower flag nor the
+// app's target series, and the target renders beside its sensor from the
+// store's own `targets` map, never from the stoker's reported `ta`
 export function renderLatest (state) {
   const latest = state.latest
   if (!latest) return ''
@@ -17,22 +19,33 @@ export function renderLatest (state) {
 
   const time = state.lastUpdate ? new Date(state.lastUpdate) : null
 
-  const sensorPoints = points.filter((p) => p.name.indexOf('blower-') !== 0)
+  const sensorPoints = points.filter((p) => isSensorField(p.name))
   let sensorEls
   if (sensorPoints.length) {
-    sensorEls = sensorPoints.map((p) =>
-      html`<tr><td>${p.name}</td><td>${p.tempCurrent}ºF</td></tr>`)
+    sensorEls = sensorPoints.map((p) => {
+      const target = state.targets[p.name]
+      return html`<tr>
+        <td>${p.name}</td>
+        <td>${p.tempCurrent}ºF</td>
+        <td>${target === undefined || target === null ? '—' : `${target}ºF`}</td>
+      </tr>`
+    })
   } else {
-    sensorEls = html`<tr><td colspan="100%">No Sensors Found</td></tr>`
+    sensorEls = html`<tr><td colspan="3">No Sensors Found</td></tr>`
   }
 
-  const blowerPoints = points.filter((p) => p.name.indexOf('blower-') === 0)
+  // the blower's own name only reaches here once the worker recorded the row for
+  // it, so an unnamed blower is labelled by the id the chart knows it by
+  const blowerPoints = points.filter((p) => isBlowerField(p.name))
   let blowerEls
   if (blowerPoints.length) {
-    blowerEls = blowerPoints.map((p) =>
-      html`<tr><td>${p.name}</td><td>${p.tempCurrent ? 'On' : 'Off'}</td></tr>`)
+    blowerEls = blowerPoints.map((p) => {
+      const blowerId = blowerFieldId(p.name)
+      const name = state.blowerNames[blowerId] || blowerId
+      return html`<tr><td>${name}</td><td>${p.tempCurrent ? 'On' : 'Off'}</td><td></td></tr>`
+    })
   } else {
-    blowerEls = html`<tr><td colspan="100%">No Blowers Found</td></tr>`
+    blowerEls = html`<tr><td colspan="3">No Blowers Found</td></tr>`
   }
 
   const timeCell = time
@@ -41,10 +54,10 @@ export function renderLatest (state) {
 
   return html`
 <table>
-  <tr><td colspan=2>Last Update ${timeCell}</td></tr>
-  <tr><td colspan=2><b>Sensors</b></td></tr>
+  <tr><td colspan=3>Last Update ${timeCell}</td></tr>
+  <tr><td><b>Sensor</b></td><td><b>Temp</b></td><td><b>Target</b></td></tr>
   ${sensorEls}
-  <tr><td colspan=2><b>Blowers</b></td></tr>
+  <tr><td colspan=3><b>Blowers</b></td></tr>
   ${blowerEls}
 </table>`
 }

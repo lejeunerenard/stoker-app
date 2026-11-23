@@ -1,5 +1,5 @@
 // Electron host process: owns the app (Electron Forge), embeds pear-runtime
-// in a Bare worker (`workers/main.js`) and relays worker IPC to the renderer.
+// in a Bare worker (`workers/main.mjs`) and relays worker IPC to the renderer.
 // Ported from the hello-pear-electron boilerplate, trimmed for this app
 // (no deep links, no store signing layers).
 const { app, BrowserWindow, ipcMain, dialog } = require('electron')
@@ -76,14 +76,14 @@ function getWorker (specifier) {
       ? path.join(os.homedir(), 'Library', 'Application Support', appName)
       : isLinux
         ? isSnap
-            ? path.join(process.env.SNAP_USER_COMMON, appName)
-            : path.join(linuxConfigHome, appName)
+          ? path.join(process.env.SNAP_USER_COMMON, appName)
+          : path.join(linuxConfigHome, appName)
         : path.join(os.homedir(), 'AppData', 'Local', appName)
   }
 
   const extension = isLinux ? '.AppImage' : isMac ? '.app' : '.msix'
 
-  // Arguments are positional for the Bare worker (see workers/main.js)
+  // Arguments are positional for the Bare worker (see workers/main.mjs)
   const worker = PearRuntime.run(require.resolve('..' + specifier), [
     shouldUpdate(),
     version,

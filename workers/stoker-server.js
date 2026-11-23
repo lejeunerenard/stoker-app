@@ -1,4 +1,5 @@
 const Stoker = require('./stoker')
+const { stokerAddress } = require('../stoker-address')
 const { EventEmitter } = require('events')
 
 class StokerServer extends EventEmitter {
@@ -10,6 +11,17 @@ class StokerServer extends EventEmitter {
     this.pollPeriod = 5 * 1000
 
     this.on('stoker:setip', (ip) => {
+      // the stoker is POSTed to, so an address the user typed is not a licence
+      // to connect wherever it points: anything but a `dotted quad[:port]` never
+      // becomes a request
+      if (!stokerAddress(ip)) {
+        this.emit('stoker:error', {
+          message: `Stoker ip ${ip} is not an address`
+        })
+
+        return
+      }
+
       if (this.stoker) this.stoker.close()
 
       this.stoker = new Stoker(ip, this.pollPeriod)
@@ -23,7 +35,8 @@ class StokerServer extends EventEmitter {
       })
 
       this.stoker.on('error', (e) => {
-        // TODO add validation of passed host & port for the stoker to avoid ERR_INVALID_URL
+        // the address is validated before a stoker is built, so a refused
+        // connection is what an unreachable grill reports
         if (e.code === 'EHOSTUNREACH' || e.code === 'EHOSTDOWN' || e.code === 'ETIMEDOUT' || e.code === 'ECONNABORTED' || e.code === 'ECONNREFUSED' || e.code === 'ENOTFOUND' || e.code === 'ERR_INVALID_URL') {
           this.emit('stoker:not-found')
         } else {

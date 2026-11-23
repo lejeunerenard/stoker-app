@@ -110,9 +110,9 @@ export function sessionManagementStore (state, emitter) {
         if (state.sessions.length) {
           emitter.emit(state.events.SESSION_SET, state.sessions[0])
         } else {
-          // no session left: close the chart stream and stop the worker tagging
-          // datapoints with the deleted session
-          emitter.emit('chart:disable')
+          // no session left: `session:clear` closes the chart stream and drops
+          // the session's state, the store write stops the worker tagging polls
+          emitter.emit('session:clear')
           emitter.emit('store:set', 'currentSession', '')
         }
       }

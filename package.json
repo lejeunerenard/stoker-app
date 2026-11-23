@@ -11,7 +11,7 @@
   "scripts": {
     "build": "node build.mjs",
     "renderbuild": "node renderbuild.mjs",
-    "lint": "eslint --ignore-pattern **/bundle.js electron workers renderer",
+    "lint": "eslint --ignore-pattern **/bundle.js field-names.mjs stoker-address.js electron workers renderer tests",
     "test": "npm run lint; tape tests/**.js tests/**.mjs",
     "start": "npm run renderbuild && electron-forge start -- --no-updates",
     "package": "electron-forge package",
@@ -63,6 +63,7 @@
     "hyperschema": "^1.14.0",
     "hyperswarm": "^4.17.2",
     "index-encoder": "^3.5.0",
+    "mock-rocks-bbq-stokerii": "github:lejeunerenard/mock-rocks-bbq-stokerii#v1.0.0",
     "paparam": "^1.10.0",
     "pear": "^3.0.0",
     "pear-runtime": "^1.3.1",

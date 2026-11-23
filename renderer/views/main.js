@@ -1,7 +1,8 @@
 import html from 'choo/html'
-import { textField } from './components/fields'
+import { textField, numberField, selectField } from './components/fields'
 import { menuView } from './components/menu'
 import { renderLatest } from './latest-stats'
+import { isSensorField, isBlowerField, blowerFieldId, TARGET_FIELD_PREFIX, CONTROL_FIELD_PREFIX, LID_ASSIST_FIELD_PREFIX, LID_PROBE_FIELD_PREFIX, CONTROL_MODES, CONTROL_MODE_LABELS, LID_ASSIST_MODES, LID_ASSIST_LABELS } from '../../field-names.mjs'
 
 export function mainView (state, emit) {
   // The chart (canvas) is on this route: open the live chart stream (no-op if
@@ -13,6 +14,79 @@ export function mainView (state, emit) {
   const updateBanner = state.updateReady
     ? html`<div id="update">Update ready <button onclick=${onUpdateBtn}>Apply</button></div>`
     : ''
+
+  const controlModeOptions = CONTROL_MODES.map((mode) => {
+    return { value: mode, text: CONTROL_MODE_LABELS[mode] }
+  })
+
+  const assistOptions = LID_ASSIST_MODES.map((mode) => {
+    return { value: mode, text: LID_ASSIST_LABELS[mode] }
+  })
+
+  // what the user has typed wins over what the session has stored, so a field
+  // can be edited again before the page reloads
+  function fieldValue (key, fallback) {
+    const value = formState[key]
+    if (value === undefined || value === null || value === '') {
+      return fallback === null || fallback === undefined ? '' : `${fallback}`
+    }
+    return `${value}`
+  }
+
+  function fieldOnInput (key) {
+    return function () {
+      emit(state.events.FORMSTATE_FIELDUPDATE, key, this.value)
+    }
+  }
+
+  const sensorFields = Object.keys(state.latest).filter(isSensorField)
+  const blowerFields = Object.keys(state.latest).filter(isBlowerField)
+  const sensorSettings = sensorFields.map((name) => {
+    const targetKey = `${TARGET_FIELD_PREFIX}${name}`
+    const controlKey = `${CONTROL_FIELD_PREFIX}${name}`
+
+    return html`
+      ${numberField(targetKey,
+        `Target ${name}`,
+        fieldValue(targetKey, state.targets[name]), {
+        oninput: fieldOnInput(targetKey)
+        })
+      }
+      ${selectField(controlKey,
+        `Control ${name}`,
+        controlModeOptions, {
+        onchange: fieldOnInput(controlKey)
+        }, [formState[controlKey] || state.control[name] || 'auto'])
+      }
+    `
+  })
+
+  // one lid switch per blower the session has: the assist is a blower fact,
+  // because the stoker runs a blower while any probe set to it reads under its
+  // target. The switch and its food reference sit together: the reference is
+  // named by probe name and needs no blower assigned to that probe, the meat
+  // probe usually reports none at all
+  const lidSettings = blowerFields.map((field) => {
+    const blowerId = blowerFieldId(field)
+    const assistKey = `${LID_ASSIST_FIELD_PREFIX}${blowerId}`
+    const probeKey = `${LID_PROBE_FIELD_PREFIX}${blowerId}`
+    const name = state.blowerNames[blowerId] || blowerId
+
+    return html`
+      ${selectField(assistKey,
+        `Lid hold ${name}`,
+        assistOptions, {
+        onchange: fieldOnInput(assistKey)
+        }, [formState[assistKey] || state.assist[blowerId] || 'off'])
+      }
+      ${textField(probeKey,
+        `Lid probe ${name}`,
+        fieldValue(probeKey, state.lidProbe[blowerId]), {
+        oninput: fieldOnInput(probeKey)
+        })
+      }
+    `
+  })
 
   return html`
 <div>
@@ -39,6 +113,8 @@ export function mainView (state, emit) {
               oninput: stokerIPOnInput
               })
             }
+            ${sensorSettings}
+            ${lidSettings}
             <div class="measure">
               <input type="submit" value="Save Settings" class="b ph3 pv2 input-reset bn bg-green grow pointer f6 dib white">
             </div>

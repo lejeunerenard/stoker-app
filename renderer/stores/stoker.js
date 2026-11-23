@@ -1,3 +1,5 @@
+import { isSensorField, isBlowerField, blowerFieldId, targetConfigKey, controlConfigKey, lidAssistConfigKey, lidProbeConfigKey, blowerNameConfigKey, TARGET_FIELD_PREFIX, CONTROL_FIELD_PREFIX, LID_ASSIST_FIELD_PREFIX, LID_PROBE_FIELD_PREFIX, CONTROL_MODES, LID_ASSIST_MODES } from '../../field-names.mjs'
+import { stokerAddress } from '../../stoker-address.js'
 const { toHex } = require('b4a')
 
 export function stokerStore (state, emitter) {
@@ -11,6 +13,25 @@ export function stokerStore (state, emitter) {
     errors: [],
     sessions: [],
     sessionID: null,
+    // current session key's hex: the prefix target + control modes are stored
+    // under, and the tag the worker records this session's datapoints with
+    sessionHex: null,
+    // sensor name → app target: the app owns the target, the stoker's reported
+    // `ta` is its control channel, not the cook's target
+    targets: {},
+    // sensor name → `auto` | `on` | `off`, `auto` leaves the stoker's own
+    // targeting alone and is what writes nothing to the device
+    control: {},
+    // blower id → `off` | `assist`: holding a blower off on a lid heuristic
+    // means writing to the device, so it is opt-in per session and per blower
+    assist: {},
+    // blower id -> the food probe its assist compares the box's fall against,
+    // named by the settings form: the probe usually reports no blower at all,
+    // naming it is all the configuration it needs
+    lidProbe: {},
+    // blower id → the name the stoker calls it: the ids cross the chart and the
+    // stats rows, the names only cross when the worker recorded this row
+    blowerNames: {},
     // closer for the live `session-data` stream, null when the chart view is
     // off this route
     chartStream: null,
@@ -20,6 +41,9 @@ export function stokerStore (state, emitter) {
     // timestamp → field names already delivered at it, kept to the backfill
     // window so the re-requested overlap dedupes in bounded memory
     chartSeen: null,
+    // sensor names whose target + control mode have already been asked for this
+    // session
+    configAsked: new Set(),
     // chart route rendering? `chart:enable`/`chart:disable` from the views set
     // it: the stream only stays open while it is true
     chartView: false
@@ -38,12 +62,206 @@ export function stokerStore (state, emitter) {
     }
   })
 
+  // every piece of state that belongs to one session: switching sessions or
+  // deleting the last one must not carry any of it over, including the live
+  // stream the previous session was being streamed for
+  function clearSessionState () {
+    if (state.chartStream) {
+      state.chartStream()
+      state.chartStream = null
+    }
+
+    state.sessionID = null
+    state.sessionHex = null
+    state.latest = {}
+    state.lastUpdate = null
+    state.targets = {}
+    state.control = {}
+    state.assist = {}
+    state.lidProbe = {}
+    state.configAsked = new Set()
+    state.chartCursor = null
+    state.chartSeen = new Map()
+
+    // the form values were typed against the session being left, they are not
+    // this session's until the poll streams them back
+    emitter.emit(state.events.FORMSTATE_CLEAR_DYNAMIC)
+  }
+
+  // errors are shown together: a form submit replaces them (below), but a stoker
+  // event only adds to what the user is already being told, and the same message
+  // arriving every poll is said once
+  const addError = (message) => {
+    if (state.errors.indexOf(message) === -1) state.errors.push(message)
+  }
+
+  // a sensor's target + control mode are only read the first time the session
+  // sees that sensor, the poll that carried it is what names it
+  function readSensorConfig (sensorName) {
+    if (state.sessionHex === null) return
+
+    state.configAsked.add(sensorName)
+
+    const sessionHex = state.sessionHex
+    const targetKey = targetConfigKey(sessionHex, sensorName)
+    emitter.once('store:get:' + targetKey, (value) => {
+      if (state.sessionHex !== sessionHex) return
+      state.targets[sensorName] = value
+    })
+    emitter.emit('store:get', targetKey)
+
+    const controlKey = controlConfigKey(sessionHex, sensorName)
+    emitter.once('store:get:' + controlKey, (value) => {
+      if (state.sessionHex !== sessionHex) return
+      state.control[sensorName] = value === null ? 'auto' : value
+      emitter.emit(state.events.RENDER)
+    })
+    emitter.emit('store:get', controlKey)
+  }
+
+  // the lid switch belongs to a blower: a blower runs if ANY probe assigned to it
+  // reads under its target, so the hold is one switch for all of them, and the
+  // food probe it compares the fall against is a blower fact read alongside it
+  function readBlowerAssist (blowerId) {
+    if (state.sessionHex === null) return
+
+    state.configAsked.add(`blower:${blowerId}`)
+
+    const sessionHex = state.sessionHex
+    const assistKey = lidAssistConfigKey(sessionHex, blowerId)
+    emitter.once('store:get:' + assistKey, (value) => {
+      if (state.sessionHex !== sessionHex) return
+      state.assist[blowerId] = value === null ? 'off' : value
+      emitter.emit(state.events.RENDER)
+    })
+    emitter.emit('store:get', assistKey)
+
+    // the reference row names a probe seen by the session, usually one with no
+    // blower of its own: reading it back is a probe name, nothing else about
+    // that probe is asked for here, it owns no target or control of its own
+    const probeKey = lidProbeConfigKey(sessionHex, blowerId)
+    emitter.once('store:get:' + probeKey, (value) => {
+      if (state.sessionHex !== sessionHex) return
+      state.lidProbe[blowerId] = value
+      emitter.emit(state.events.RENDER)
+    })
+    emitter.emit('store:get', probeKey)
+  }
+
+  // what the stoker calls a blower: the ids cross the chart as `blower-<id>`
+  // series fields, the name only crosses when the worker recorded the row, so
+  // until then the settings form and the stats row say the id. The asked marker
+  // is set once a name is found, because the row the worker writes for the poll
+  // that first mentioned this blower lands right behind this read, and a name
+  // that is not there yet is not a name this session has settled on
+  function readBlowerName (blowerId) {
+    const nameKey = blowerNameConfigKey(blowerId)
+    emitter.once('store:get:' + nameKey, (name) => {
+      if (name === null) return
+
+      state.configAsked.add(`name:${blowerId}`)
+      state.blowerNames[blowerId] = name
+      emitter.emit(state.events.RENDER)
+    })
+    emitter.emit('store:get', nameKey)
+  }
+
+  // the settings form fields this store reads back into its own state: a form
+  // field named like a state field would otherwise be written into it
+  const formKeys = ['stokerIP']
+
   emitter.on('form-submit:stoker-settings', (formData) => {
     state.errors = []
 
     const initialStokerIP = state.stokerIP
+
     for (const [key, value] of formData) {
-      state[key] = value
+      if (key.indexOf(TARGET_FIELD_PREFIX) === 0) {
+        if (value === '') continue
+
+        const target = Number(value)
+        if (!Number.isFinite(target)) {
+          state.errors.push(`Target ${value} is not a temperature`)
+          continue
+        }
+        if (state.sessionHex === null) {
+          state.errors.push('No session to set a target on')
+          continue
+        }
+
+        const sensorName = key.slice(TARGET_FIELD_PREFIX.length)
+        state.targets[sensorName] = target
+        emitter.emit('store:set', targetConfigKey(state.sessionHex, sensorName), target)
+        continue
+      }
+
+      if (key.indexOf(CONTROL_FIELD_PREFIX) === 0) {
+        if (value === '') continue
+        if (CONTROL_MODES.indexOf(value) === -1) {
+          state.errors.push(`Control mode ${value} is not one of ${CONTROL_MODES.join(', ')}`)
+          continue
+        }
+        if (state.sessionHex === null) {
+          state.errors.push('No session to set a control mode on')
+          continue
+        }
+
+        const sensorName = key.slice(CONTROL_FIELD_PREFIX.length)
+        state.control[sensorName] = value
+        emitter.emit('store:set', controlConfigKey(state.sessionHex, sensorName), value)
+        continue
+      }
+
+      if (key.indexOf(LID_ASSIST_FIELD_PREFIX) === 0) {
+        if (value === '') continue
+        if (LID_ASSIST_MODES.indexOf(value) === -1) {
+          state.errors.push(`Lid assist ${value} is not one of ${LID_ASSIST_MODES.join(', ')}`)
+          continue
+        }
+        if (state.sessionHex === null) {
+          state.errors.push('No session to set the lid assist on')
+          continue
+        }
+
+        const blowerId = key.slice(LID_ASSIST_FIELD_PREFIX.length)
+        state.assist[blowerId] = value
+        emitter.emit('store:set', lidAssistConfigKey(state.sessionHex, blowerId), value)
+        continue
+      }
+
+      if (key.indexOf(LID_PROBE_FIELD_PREFIX) === 0) {
+        if (value === '') continue
+
+        // the reference is named by probe name, not by an assignment: any probe
+        // the session has seen can be one, a meat probe with no blower included,
+        // which is what makes the row nameable at all
+        if (state.latest[value] === undefined || !isSensorField(value)) {
+          state.errors.push(`Lid probe ${value} is not a probe this session has seen`)
+          continue
+        }
+        if (state.sessionHex === null) {
+          state.errors.push('No session to set the lid probe on')
+          continue
+        }
+
+        const blowerId = key.slice(LID_PROBE_FIELD_PREFIX.length)
+        state.lidProbe[blowerId] = value
+        emitter.emit('store:set', lidProbeConfigKey(state.sessionHex, blowerId), value)
+        continue
+      }
+
+      if (formKeys.indexOf(key) !== -1) {
+        if (key === 'stokerIP') {
+          if (value === '') continue
+
+          if (!stokerAddress(value)) {
+            state.errors.push(`Stoker ip ${value} is not an address`)
+            continue
+          }
+        }
+
+        state[key] = value
+      }
     }
 
     if (initialStokerIP !== state.stokerIP) {
@@ -54,15 +272,14 @@ export function stokerStore (state, emitter) {
   })
 
   emitter.on('stoker:not-found', () => {
-    state.errors = []
-    state.errors.push(`Stoker cannot be found at ${state.stokerIP}`)
+    addError(`Stoker cannot be found at ${state.stokerIP}`)
     emitter.emit(state.events.RENDER)
   })
 
-  // generic error from stoker
-  emitter.on('stoker:error', () => {
-    state.errors = []
-    state.errors.push(`Stoker at ${state.stokerIP} returned an unexpected response`)
+  // generic error from the stoker: the worker's message is what says what failed,
+  // and a failed write is the user's own control mode not being in effect
+  emitter.on('stoker:error', (error) => {
+    addError(error && error.message ? error.message : `Stoker at ${state.stokerIP} returned an unexpected response`)
     emitter.emit(state.events.RENDER)
   })
 
@@ -126,6 +343,14 @@ export function stokerStore (state, emitter) {
         state.chartCursor = point.timestamp
       }
 
+      const blowerId = isBlowerField(point.name) ? blowerFieldId(point.name) : null
+      if (blowerId !== null) {
+        if (!state.configAsked.has(`blower:${blowerId}`)) readBlowerAssist(blowerId)
+        if (!state.configAsked.has(`name:${blowerId}`)) readBlowerName(blowerId)
+      } else if (isSensorField(point.name) && !state.configAsked.has(point.name)) {
+        readSensorConfig(point.name)
+      }
+
       if (!dataset[point.name]) dataset[point.name] = []
       // chart.js's time scale takes numeric ms when `parsing` is off
       dataset[point.name].push({ x: timestamp, y: point.tempCurrent })
@@ -146,32 +371,36 @@ export function stokerStore (state, emitter) {
     emitter.emit(state.events.RENDER)
   }
 
+  emitter.on('session:clear', () => {
+    clearSessionState()
+    emitter.emit('chart:clear')
+    emitter.emit(state.events.RENDER)
+  })
+
   emitter.on(state.events.SESSION_SET, (session) => {
     if (!session) throw Error('no session provided to `session:set`')
     const { id } = session
     if (id === undefined) throw Error('no id provided to `session:set`')
 
-    // the previous session's live stream: closing it tells the worker to stop
-    // querying for that session
-    if (state.chartStream) {
-      state.chartStream()
-      state.chartStream = null
-    }
-
+    // the previous session's live stream is closed by `clearSessionState`, which
+    // tells the worker to stop querying for that session
+    clearSessionState()
     state.sessionID = id
-    state.chartCursor = null
-    state.chartSeen = new Map()
-    state.latest = {}
-    state.lastUpdate = null
     emitter.emit('chart:clear')
 
     // the worker reads `currentSession` when recording datapoints: it tags the
-    // series it writes from now on with this session
+    // series it writes from now on with this session. no session tag means no
+    // session to stream or record against, so stop rather than stream the
+    // previous session's hex
     try {
-      emitter.emit('store:set', 'currentSession', toHex(id.key))
+      const sessionHex = toHex(id.key)
+      state.sessionHex = sessionHex
+      emitter.emit('store:set', 'currentSession', sessionHex)
     } catch (err) {
       state.errors = []
       state.errors.push(`Current session could not be tagged: ${err.message}`)
+      emitter.emit(state.events.RENDER)
+      return
     }
 
     // reopen only when the chart route is the one rendering: from the

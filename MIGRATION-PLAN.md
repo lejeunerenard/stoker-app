@@ -18,18 +18,18 @@ The app has already migrated to the new hyper\* library ecosystem (`hypercore-st
 - Backend `src/backend/index.mjs` ("pearend" worker) uses globals `Pear.worker.pipe()` and `Pear.config.storage`
 - The pre-Pear Electron Forge config is parked in `package.json.bnk`
 
-The target (hello-pear-electron) replaces all of that: **Electron Forge owns the app** (`electron/main.js`, `electron/preload.js`, `forge.config.js`), and `pear-runtime` is embedded in a **Bare worker** (`workers/main.js`) launched with `PearRuntime.run()`; the renderer talks to it over `window.bridge` IPC (framed-stream on `Bare.IPC`), with `pear.json` + `package.json#upgrade` replacing the old `pear` field.
+The target (hello-pear-electron) replaces all of that: **Electron Forge owns the app** (`electron/main.js`, `electron/preload.js`, `forge.config.js`), and `pear-runtime` is embedded in a **Bare worker** (`workers/main.mjs`) launched with `PearRuntime.run()`; the renderer talks to it over `window.bridge` IPC (framed-stream on `Bare.IPC`), with `pear.json` + `package.json#upgrade` replacing the old `pear` field.
 
 ## File mapping
 
 | Current (old Pear) | Target (new Pear boilerplate) | Notes |
 |---|---|---|
-| `index.mjs` | `electron/main.js` | Flag parsing (`paparam`), per-OS storage dir, `PearRuntime.run('/workers/main.js', [...])`, `pear:worker:*` IPC handlers |
+| `index.mjs` | `electron/main.js` | Flag parsing (`paparam`), per-OS storage dir, `PearRuntime.run('/workers/main.mjs', [...])`, `pear:worker:*` IPC handlers |
 | — | `electron/preload.js` | New file: exposes `window.bridge` (`startWorker`, `writeWorkerIPC`, `onWorkerIPC`, `applyUpdate`, …) |
 | `index.html` (root) | `renderer/index.html` | Drop `<pear-ctrl>` + its CSS (Pear-browser-only); keep `-webkit-app-region: drag` bar |
 | `src/public/**` (choo app) | `renderer/**` | Browser-side code, mostly unchanged except the Pear-global store |
 | `src/public/stores/pear.js` | rewritten over `window.bridge` | Wrap bridge IPC events in a stream-like adapter so `FramedStream` + HRPC client still work |
-| `src/backend/index.mjs` | `workers/main.js` | Runs in **Bare**: `Bare.IPC` instead of `Pear.worker.pipe()`, argv via helper (`Bare.argv[i+2]`), storage dir passed from main process |
+| `src/backend/index.mjs` | `workers/main.mjs` | Runs in **Bare**: `Bare.IPC` instead of `Pear.worker.pipe()`, argv via helper (`Bare.argv[i+2]`), storage dir passed from main process |
 | `src/**` backend libs (`stoker.js`, `stoker-server.js`, `store/`, `sessions.js`) | `workers/**` (or shared dir) | Must be Bare-compatible: route `fs`/`http`/`path`/`querystring`/`events`/`assert` through the `imports` map (`bare-fs`, `bare-http1`, …) |
 | `build.mjs`, `spec/`, `builder/` | keep as-is | Framework-neutral codegen |
 | `package.json.bnk` (forged forge config) | `forge.config.js` | Proper config file now that Forge is the host |
@@ -57,12 +57,12 @@ The target (hello-pear-electron) replaces all of that: **Electron Forge owns the
 
 - `index.html` → `renderer/index.html`; `src/public/**` → `renderer/**` (template layout).
 - Remove `<pear-ctrl>`; handle the title bar via `titleBarStyle` / `app-region` CSS instead.
-- Rewrite `stores/pear.js` → `stores/bridge.js`: `bridge.startWorker('/workers/main.js')`, then adapt `bridge.onWorkerIPC`/`writeWorkerIPC` into a stream-like object and keep `new FramedStream(adapter)` + the generated `spec/hrpc` client. Watch the `Uint8Array` → `Buffer` conversion the preload does.
+- Rewrite `stores/pear.js` → `stores/bridge.js`: `bridge.startWorker('/workers/main.mjs')`, then adapt `bridge.onWorkerIPC`/`writeWorkerIPC` into a stream-like object and keep `new FramedStream(adapter)` + the generated `spec/hrpc` client. Watch the `Uint8Array` → `Buffer` conversion the preload does.
 - ✅ Check: choo app renders, `bridge.pkg().version` shows in the UI.
 
 ### Phase 3 — backend worker → Bare worker
 
-- `src/backend/index.mjs` → `workers/main.js`; `Pear.worker.pipe()` → `new FramedStream(Bare.IPC)`; `Pear.config.storage` → dir passed as argv (per-OS resolution already in `electron/main.js`, fallback `bare-storage` `dir.persistent()`).
+- `src/backend/index.mjs` → `workers/main.mjs`; `Pear.worker.pipe()` → `new FramedStream(Bare.IPC)`; `Pear.config.storage` → dir passed as argv (per-OS resolution already in `electron/main.js`, fallback `bare-storage` `dir.persistent()`).
 - Audit every backend import for Bare compat: `sessions.js` (fs), `stoker.js` (http/querystring — `bare-http1`/`bare-querystring` are already in the imports map), `store/index.mjs` (`hypercore-storage` + generated `hyperdb` are new-gen, so Bare-safe).
 - Decide storage layout: pass the runtime's `pear.storage` dir to the `Store`, keeping one Corestore/rocks root under the app storage dir.
 - ✅ Check: existing `tests/` (`store.mjs`, `stoker-server.js` w/ mock stoker) still pass; HRPC round-trips (`store:get`, `get-sessions`, `session-data`) work end-to-end in the running app.
