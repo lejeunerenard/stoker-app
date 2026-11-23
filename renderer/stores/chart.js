@@ -1,6 +1,6 @@
 import Chart from 'chart.js/auto'
 import 'chartjs-adapter-date-fns'
-import { isBlowerField, isTargetField } from '../../field-names.mjs'
+import { isBlowerField, isTargetField, isStokerTargetField, STOKER_TARGET_FIELD_PREFIX } from '../../field-names.mjs'
 
 export function chartStore (_, emitter) {
   let chart = null
@@ -49,22 +49,35 @@ export function chartStore (_, emitter) {
     })
   }
 
-  function getOptions (index) {
-    const colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255]]
+  const colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255]]
 
-    const color = colors[index % colors.length]
+  // one rotation slot per sensor, held by name: a sensor's own series and the
+  // stoker's target series for it are the same colour, whatever order the two
+  // are created in
+  const sensorColorSlots = new Map()
 
-    return {
-      fill: false,
-      backgroundColor: `rgba(${color[0]}, ${color[1]}, ${color[2]}, 0.1)`,
-      borderColor: `rgba(${color[0]}, ${color[1]}, ${color[2]}, 0.9)`
+  function sensorColorIndex (sensorName) {
+    let slot = sensorColorSlots.get(sensorName)
+    if (slot === undefined) {
+      slot = sensorColorSlots.size
+      sensorColorSlots.set(sensorName, slot)
     }
+
+    return slot
   }
 
-  // the fields the colour rotation is for: a blower flag and an app target each
-  // get their own styling and neither of them burns a sensor colour
-  function isSensor (label) {
-    return !isBlowerField(label) && !isTargetField(label)
+  function sensorRgba (sensorName, alpha) {
+    const color = colors[sensorColorIndex(sensorName) % colors.length]
+
+    return `rgba(${color[0]}, ${color[1]}, ${color[2]}, ${alpha})`
+  }
+
+  function getOptions (sensorName) {
+    return {
+      fill: false,
+      backgroundColor: sensorRgba(sensorName, 0.1),
+      borderColor: sensorRgba(sensorName, 0.9)
+    }
   }
 
   function blowerOptions () {
@@ -93,22 +106,24 @@ export function chartStore (_, emitter) {
     }
   }
 
-  // the color rotation is sensors only: blowers get their own axis and targets
-  // their own line, neither burns a sensor color
-  function sensorColorIndex () {
-    let index = 0
-
-    for (const dataset of chart.data.datasets) {
-      if (isSensor(dataset.label)) index += 1
+  function stokerTargetOptions (sensorName) {
+    return {
+      yAxisID: 'y',
+      order: 3,
+      hidden: true,
+      stepped: true,
+      borderWidth: 1,
+      borderDash: [6, 4],
+      pointRadius: 0,
+      borderColor: sensorRgba(sensorName, 0.9)
     }
-
-    return index
   }
 
   emitter.on('chart:clear', () => {
     if (!chart) return
 
     chart.data.datasets = []
+    sensorColorSlots.clear()
     chart.update()
   })
 
@@ -138,9 +153,11 @@ export function chartStore (_, emitter) {
       if (!found) {
         const styling = isBlowerField(label)
           ? blowerOptions()
-          : isTargetField(label)
-            ? targetOptions()
-            : getOptions(sensorColorIndex())
+          : isStokerTargetField(label)
+            ? stokerTargetOptions(label.slice(STOKER_TARGET_FIELD_PREFIX.length))
+            : isTargetField(label)
+              ? targetOptions()
+              : getOptions(label)
 
         const opt = Object.assign({}, {
           label,

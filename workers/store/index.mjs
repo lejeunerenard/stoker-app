@@ -3,7 +3,7 @@ import CorestoreStorage from 'hypercore-storage'
 import assert from 'assert'
 import def from '../../spec/hyperdb/index.js'
 import Timeseries from 'timeseries-db'
-import { BLOWER_FIELD_PREFIX, TARGET_FIELD_PREFIX, targetConfigKey, blowerNameConfigKey } from '../../field-names.mjs'
+import { BLOWER_FIELD_PREFIX, TARGET_FIELD_PREFIX, STOKER_TARGET_FIELD_PREFIX, targetConfigKey, blowerNameConfigKey } from '../../field-names.mjs'
 
 const NS = 'stoker-app'
 
@@ -122,10 +122,11 @@ export class Store {
 
   // Record one stoker poll: a series per sensor (field = sensor name), the
   // session's target for that sensor when one is set (field = `target-` +
-  // sensor name), and one per blower (0/1 flag, pre-scaled ×10 like temps so
-  // ÷10 on read is 1/0), committed in a single flush. The active session is read
-  // inside the closure: the tag is whatever session is current when this batch
-  // commits
+  // sensor name), the target the stoker itself reports for it (field =
+  // `stoker-target-` + sensor name), and one per blower (0/1 flag, pre-scaled
+  // ×10 like temps so ÷10 on read is 1/0), committed in a single flush. The
+  // active session is read inside the closure: the tag is whatever session is
+  // current when this batch commits
   async recordStoker (data, timestamp = new Date()) {
     const recorded = []
 
@@ -142,10 +143,15 @@ export class Store {
         if (sessionKey === null) continue
 
         const target = await this.get(targetConfigKey(sessionKey, sensor.name))
-        if (target === null) continue
+        if (target !== null) {
+          await this.ts.insert(MEASUREMENT, tags, TARGET_FIELD_PREFIX + sensor.name, timestamp, Math.round(target * 10))
+          recorded.push({ name: TARGET_FIELD_PREFIX + sensor.name, tempCurrent: target, timestamp })
+        }
 
-        await this.ts.insert(MEASUREMENT, tags, TARGET_FIELD_PREFIX + sensor.name, timestamp, Math.round(target * 10))
-        recorded.push({ name: TARGET_FIELD_PREFIX + sensor.name, tempCurrent: target, timestamp })
+        if (Number.isFinite(sensor.ta)) {
+          await this.ts.insert(MEASUREMENT, tags, STOKER_TARGET_FIELD_PREFIX + sensor.name, timestamp, Math.round(sensor.ta * 10))
+          recorded.push({ name: STOKER_TARGET_FIELD_PREFIX + sensor.name, tempCurrent: sensor.ta, timestamp })
+        }
       }
       for (const blower of data.stoker.blowers || []) {
         await this.ts.insert(MEASUREMENT, tags, BLOWER_FIELD_PREFIX + blower.id, timestamp, blower.on ? 10 : 0)
@@ -187,8 +193,8 @@ export class Store {
 
   // JSONL export of a session: a header line with the session record, then
   // one line per poll timestamp grouping the fields recorded by `recordStoker`
-  // (sensor name → temp, `target-<name>` → target, `blower-<id>` → 0/1 unwrapped
-  // back to the blower id)
+  // (sensor name → temp, `target-<name>` → target, `stoker-target-<name>` → the
+  // stoker's own target, `blower-<id>` → 0/1 unwrapped back to the blower id)
   async *exportSession (sessionId) {
     const session = await this.db.get(`@${NS}/session`, { id: sessionId })
     // exporting a deleted session still yields its datapoints: the header just
@@ -213,6 +219,7 @@ export class Store {
         timestamp: new Date(groupKey).toISOString(),
         sensors: group.sensors,
         targets: group.targets,
+        stokerTargets: group.stokerTargets,
         blowers: group.blowers
       }
       group = null
@@ -225,10 +232,12 @@ export class Store {
         const line = flush()
         if (line !== null) yield line
         groupKey = timestamp
-        group = { sensors: {}, targets: {}, blowers: {} }
+        group = { sensors: {}, targets: {}, stokerTargets: {}, blowers: {} }
       }
       if (point.name.startsWith(BLOWER_FIELD_PREFIX)) {
         group.blowers[point.name.slice(BLOWER_FIELD_PREFIX.length)] = point.tempCurrent
+      } else if (point.name.startsWith(STOKER_TARGET_FIELD_PREFIX)) {
+        group.stokerTargets[point.name.slice(STOKER_TARGET_FIELD_PREFIX.length)] = point.tempCurrent
       } else if (point.name.startsWith(TARGET_FIELD_PREFIX)) {
         group.targets[point.name.slice(TARGET_FIELD_PREFIX.length)] = point.tempCurrent
       } else {

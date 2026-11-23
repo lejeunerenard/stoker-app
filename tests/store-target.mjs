@@ -3,7 +3,8 @@ import tmpDir from 'test-tmp'
 import { Store, toHex } from '../workers/store/index.mjs'
 import {
   targetConfigKey,
-  TARGET_FIELD_PREFIX
+  TARGET_FIELD_PREFIX,
+  STOKER_TARGET_FIELD_PREFIX
 } from '../field-names.mjs'
 import StokerII from 'mock-rocks-bbq-stokerii'
 
@@ -67,17 +68,23 @@ test('store - app target series', async (t) => {
   t.is(await store.get(targetConfigKey(sessionHex, 'Ambient')), null, 'probe without a target is not seeded')
 
   const first = await store.recordStoker(poll, clock())
-  t.is(first.length, 4, 'two sensors, one target, one blower flag')
+  t.is(first.length, 5, 'two sensors, the session target and the device target, one blower flag')
   t.is(first[1].name, `${TARGET_FIELD_PREFIX}BGE_Temp`, 'target recorded as its own series field')
   t.is(first[1].tempCurrent, 225.25, 'target recorded unscaled for display')
+  t.is(first[2].name, `${STOKER_TARGET_FIELD_PREFIX}BGE_Temp`, 'device target recorded as its own series field')
+  t.is(first[2].tempCurrent, 225.25, 'device target recorded unscaled for display')
+  t.equal(first.some((point) => point.name === `${STOKER_TARGET_FIELD_PREFIX}Ambient`), false, 'a probe the device reports no target for records no device target')
 
   await store.set(targetConfigKey(sessionHex, 'BGE_Temp'), 250)
   const second = await store.recordStoker(stoker.config(), clock())
   t.is(second[1].tempCurrent, 250, 'edited target is what the next poll records')
+  t.is(second[2].tempCurrent, 225.25, 'the edited target leaves the device target as the device reported it')
 
   const points = await store.getSessionDatapoints(session.id)
   t.is(points.filter((point) => point.name === `${TARGET_FIELD_PREFIX}BGE_Temp`).length, 2, 'target series carries one point per poll')
   t.is(points.filter((point) => point.name === `${TARGET_FIELD_PREFIX}BGE_Temp`)[1].tempCurrent, 250, 'x10 scaling round-trips on the target series')
+  t.is(points.filter((point) => point.name === `${STOKER_TARGET_FIELD_PREFIX}BGE_Temp`).length, 2, 'device target series carries one point per poll')
+  t.is(points.filter((point) => point.name === `${STOKER_TARGET_FIELD_PREFIX}BGE_Temp`)[1].tempCurrent, 225.3, 'device target series keeps the device report and its tenths, not the edited target')
 
   // a seed queued after a queued user target must not walk over it
   const raced = await store.createSession({ name: 'raced session' })
@@ -100,7 +107,20 @@ test('store - app target series', async (t) => {
     store.recordStoker(stoker.config(), clock())
   ])
   t.is(seededCount, 1, 'the seed lands when nothing queued ahead of it')
-  t.is(seededPoll.length, 4, 'that same poll already carries the target')
+  t.is(seededPoll.length, 5, 'that same poll already carries the target and the device target')
+
+  // the device series does not hang off the session's target row: a session
+  // whose sensor was never seeded still gets what the device reported
+  const unseeded = await store.createSession({ name: 'unseeded session' })
+  await store.set('currentSession', toHex(unseeded.id.key))
+  const unseededPoll = await store.recordStoker(stoker.config(), clock())
+  t.is(unseededPoll.filter((point) => point.name.indexOf(TARGET_FIELD_PREFIX) === 0).length, 0, 'no target row records no session target')
+  t.is(unseededPoll.filter((point) => point.name.indexOf(STOKER_TARGET_FIELD_PREFIX) === 0).length, 1, 'the device target is recorded alongside it')
+
+  const unseededLines = []
+  for await (const line of store.exportSession(unseeded.id)) unseededLines.push(line)
+  t.equal('BGE_Temp' in JSON.parse(unseededLines[1]).targets, false, 'the session target map stays empty for it')
+  t.is(JSON.parse(unseededLines[1]).stokerTargets.BGE_Temp, 225.3, 'the device target exports the report the session never had')
 
   // `set` hands its watchers the value from before the write committed, which is
   // what the `stokerIP` watcher in workers/main.mjs compares
@@ -116,6 +136,7 @@ test('store - app target series', async (t) => {
   t.is(await store.seedTargets(stoker.config()), 0, 'no session seeds no target')
   const idle = await store.recordStoker(stoker.config(), clock())
   t.is(idle.filter((point) => point.name.indexOf(TARGET_FIELD_PREFIX) === 0).length, 0, 'idle poll records no target')
+  t.is(idle.filter((point) => point.name.indexOf(STOKER_TARGET_FIELD_PREFIX) === 0).length, 0, 'idle poll records no device target either')
 
   const lines = []
   for await (const line of store.exportSession(session.id)) lines.push(line)
@@ -126,10 +147,14 @@ test('store - app target series', async (t) => {
   t.equal('Ambient' in firstLine.targets, false, 'a probe with no target has no target entry')
   t.equal(firstLine.sensors.BGE_Temp, 210, 'sensor temps keep their own map')
   t.equal(`${TARGET_FIELD_PREFIX}BGE_Temp` in firstLine.sensors, false, 'target field does not leak into sensors')
+  t.equal(`${STOKER_TARGET_FIELD_PREFIX}BGE_Temp` in firstLine.sensors, false, 'device target field does not leak into sensors')
   t.equal('targets' in firstLine.blowers, false, 'targets do not leak into blowers')
+  t.is(firstLine.stokerTargets.BGE_Temp, 225.3, 'the device target exports on its own map')
+  t.equal('Ambient' in firstLine.stokerTargets, false, 'a probe the device reports no target for has no device target entry')
 
   const secondLine = JSON.parse(lines[2])
   t.is(secondLine.targets.BGE_Temp, 250, 'the edited target exports on its own line')
+  t.is(secondLine.stokerTargets.BGE_Temp, 225.3, 'the edited session target never moves the device target out of its own map')
   t.is(secondLine.blowers['500000002BEE5C3A'], 1, 'the app target never reaches the device, its own target still runs the blower')
 
   const racedLines = []

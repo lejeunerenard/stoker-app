@@ -9,6 +9,7 @@
 export const BLOWER_FIELD_PREFIX = 'blower-'
 export const TARGET_FIELD_PREFIX = 'target-'
 export const TARGET_CONFIG_PREFIX = 'target:'
+export const STOKER_TARGET_FIELD_PREFIX = 'stoker-target-'
 
 export function isBlowerField (name) {
   return name.indexOf(BLOWER_FIELD_PREFIX) === 0
@@ -18,8 +19,12 @@ export function isTargetField (name) {
   return name.indexOf(TARGET_FIELD_PREFIX) === 0
 }
 
+export function isStokerTargetField (name) {
+  return name.indexOf(STOKER_TARGET_FIELD_PREFIX) === 0
+}
+
 export function isSensorField (name) {
-  return !isBlowerField(name) && !isTargetField(name)
+  return !isBlowerField(name) && !isTargetField(name) && !isStokerTargetField(name)
 }
 
 export function blowerFieldId (name) {

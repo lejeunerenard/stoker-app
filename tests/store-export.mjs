@@ -60,6 +60,8 @@ test('store - session jsonl export', async (t) => {
   // timeseries-db is int-only: temps are stored ×10, so reads land at tenths
   t.is(first.sensors.Butt, 70.3, 'second sensor kept on the same line, tenths-rounded')
   t.is(first.blowers.b1, 1, 'blower on exports as 1 keyed by blower id')
+  t.equal('stokerTargets' in first, true, 'the device target map is on every poll line')
+  t.equal('Brisket' in first.stokerTargets, false, 'a poll the device reports no target for carries no device target entry')
 
   const second = JSON.parse(lines[2])
   t.is(second.timestamp, new Date(Number(timestamp) + 1000).toISOString(), 'second poll gets its own line')
