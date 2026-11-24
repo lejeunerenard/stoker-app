@@ -116,7 +116,7 @@ test('Stoker', (t) => {
     const watched = watching(s)
 
     try {
-      await s.setTarget(PROBE_ID, 250)
+      await s.setTargets({ [PROBE_ID]: 250 })
     } catch (err) {
       rejected = err
     }
@@ -136,7 +136,7 @@ test('Stoker', (t) => {
     const unwatched = watching(quiet)
 
     try {
-      await quiet.setTarget(PROBE_ID, 250)
+      await quiet.setTargets({ [PROBE_ID]: 250 })
     } catch (err) {
       unaccepted = err
     }
@@ -148,6 +148,50 @@ test('Stoker', (t) => {
 
     quiet.close()
     ignored.close()
+    t.end()
+  })
+
+  t.test('batch', async (t) => {
+    const SECOND = '5D000012BCE31031'
+    const mock = new MockStokerII([
+      {
+        id: PROBE_ID,
+        name: 'Meat_Probe',
+        target: 165,
+        low: 32,
+        blower: BLOWER_ID,
+        current: { type: 'fixed', value: 73 }
+      },
+      {
+        id: SECOND,
+        name: 'Brisket',
+        target: 165,
+        low: 32,
+        blower: BLOWER_ID,
+        current: { type: 'fixed', value: 90 }
+      }
+    ], [
+      { id: BLOWER_ID, name: 'Firebox' }
+    ])
+
+    const server = mock.listen(3342, '127.0.0.1')
+    const s = new Stoker('127.0.0.1:3342', 60 * 1000)
+    const watched = watching(s)
+
+    await s.setTargets({ [PROBE_ID]: 31, [SECOND]: 31 })
+
+    t.is(watched.posts.length, 1, 'the whole batch of probe targets is one POST: the form takes every field at once')
+    t.is(Object.keys(watched.posts[0]).length, 2, 'and that POST carries both probes of the blower')
+    t.deepEqual(watched.posts[0], { ['ta' + PROBE_ID]: 31, ['ta' + SECOND]: 31 }, 'the posted form is a field per probe')
+
+    await s.getData()
+    const report = watched.polls[0].stoker
+    t.is(report.sensors[0].ta, 31, 'the next poll reports the first probe at the batch value')
+    t.is(report.sensors[1].ta, 31, 'and the second at the same value: both were written by the one POST')
+    t.is(report.blowers[0].on, 0, 'the blower is only still because both of its probes moved: a one-probe write would not have been enough')
+
+    s.close()
+    server.close()
     t.end()
   })
 

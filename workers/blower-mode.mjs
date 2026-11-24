@@ -26,6 +26,9 @@ export async function applyBlowerModes (store, stoker, modes, data) {
   const sessionKey = await store.sessionKey()
 
   const sensors = data.stoker.sensors || []
+  const writes = {}
+  const pending = []
+
   for (const sensor of sensors) {
     if (!sensor.blower) continue
 
@@ -40,15 +43,23 @@ export async function applyBlowerModes (store, stoker, modes, data) {
 
     if (await store.getSentinel(sensor.name) === desired) continue
 
-    try {
-      await stoker.setTarget(sensor.id, desired)
-    } catch (err) {
-      refused.push({ name: sensor.name, sentinel: desired })
-      continue
-    }
+    writes[sensor.id] = desired
+    pending.push({ name: sensor.name, sentinel: desired })
+  }
 
-    await store.setSentinel(sensor.name, desired)
-    applied.push({ name: sensor.name, sentinel: desired })
+  if (!pending.length) return { applied, refused }
+
+  try {
+    await stoker.setTargets(writes)
+  } catch (err) {
+    for (const entry of pending) refused.push(entry)
+
+    return { applied, refused }
+  }
+
+  for (const entry of pending) {
+    await store.setSentinel(entry.name, entry.sentinel)
+    applied.push(entry)
   }
 
   return { applied, refused }

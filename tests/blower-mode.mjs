@@ -128,8 +128,8 @@ test('blower mode - off writes every probe of that blower', async (t) => {
   const steered = await applyBlowerModes(store, device.stoker, modes, first)
   t.deepEqual(steered.applied.map((entry) => entry.name), ['Pit_Probe', 'Ambient'], 'the off switch writes both probes of that blower: the device runs on ANY probe assigned to it')
   t.deepEqual(steered.applied.map((entry) => entry.sentinel), [FLOOR, FLOOR], 'each write sits one under the probe floor: no reading can satisfy tc < ta')
-  t.is(device.posts.length, 2, 'the mock handler took exactly two POSTs')
-  t.deepEqual(written(device.posts).map((fields) => fields.length), [1, 1], 'each POST writes one probe at a time')
+  t.is(device.posts.length, 1, 'the mock handler took exactly one POST')
+  t.deepEqual(written(device.posts).map((fields) => fields.length), [2], 'that one POST sets both probes at once: the form takes every field together')
   t.deepEqual(written(device.posts).flat().sort(), FIRE_PROBES.slice().sort(), 'the probes written are exactly the two of that blower: none of the other blower')
 
   const held = await device.poll()
@@ -153,7 +153,7 @@ test('blower mode - off writes every probe of that blower', async (t) => {
 
   const again = await applyBlowerModes(store, device.stoker, modes, held)
   t.is(again.applied.length, 0, 'the next poll at the same switch posts nothing: the row is what unchanged is judged against')
-  t.is(device.posts.length, 2, 'still exactly two POSTs on the handler: a steered grill is not hammered every poll')
+  t.is(device.posts.length, 1, 'still exactly one POST on the handler: a steered grill is not hammered every poll')
 
   const rows = await store.configRows('blower-sentinel:')
   t.deepEqual(rows.map((row) => row.key).sort(), [blowerSentinelConfigKey('Ambient'), blowerSentinelConfigKey('Pit_Probe')], 'the rows are keyed by probe name and bounded by the sentinel prefix')
@@ -206,7 +206,7 @@ test('blower mode - each blower follows its own switch', async (t) => {
   const first = await device.poll()
   const steered = await applyBlowerModes(store, device.stoker, modes, first)
   t.is(steered.applied.length, 4, 'both blowers are steered, every probe of each')
-  t.is(device.posts.length, 4, 'four POSTs, one per probe')
+  t.is(device.posts.length, 1, 'one POST carries every changed probe of both blowers')
   t.deepEqual(written(device.posts).flat().sort(), [...FIRE_PROBES, ...AUX_PROBES].sort(), 'the writes are exactly the four probes of the two switched blowers')
   t.is(written(device.posts).flat().filter((id) => id === '5C00000000000001').length, 0, 'the probe with no blower is never a channel: it is never written')
 
@@ -232,7 +232,7 @@ test('blower mode - auto hands the channel back at the cook target', async (t) =
 
   const first = await device.poll()
   await applyBlowerModes(store, device.stoker, modes, first)
-  t.is(device.posts.length, 2, 'the blower was held off, every probe of it written')
+  t.is(device.posts.length, 1, 'the blower was held off, every probe of it written by one POST')
 
   const held = await device.poll()
   t.is(blowerOf(held, FIREBOX).on, 0, 'and still')
@@ -245,7 +245,7 @@ test('blower mode - auto hands the channel back at the cook target', async (t) =
   const restored = await applyBlowerModes(store, device.stoker, modes, held)
   t.deepEqual(restored.applied.map((entry) => entry.name), ['Pit_Probe', 'Ambient'], 'restore posts, it does not just stop')
   t.deepEqual(restored.applied.map((entry) => entry.sentinel), [165, 140], 'the channel is handed back at the value the cook typed into Target')
-  t.is(device.posts.length, 4, 'two more POSTs reached the handler')
+  t.is(device.posts.length, 2, 'one more POST reached the handler, carrying both probes again')
 
   const back = await device.poll()
   t.is(sensorOf(back, 'Pit_Probe').ta, 165, 'the device reports the target back')
@@ -257,7 +257,7 @@ test('blower mode - auto hands the channel back at the cook target', async (t) =
 
   const idle = await applyBlowerModes(store, device.stoker, modes, back)
   t.is(idle.applied.length, 0, 'a restored auto sitting at its target never POSTs again')
-  t.is(device.posts.length, 4, 'no extra write on the handler')
+  t.is(device.posts.length, 2, 'no extra write on the handler')
 
   await store.db.close()
   device.close()
@@ -356,8 +356,8 @@ test('blower mode - a fresh session seeds the steered face it is handed', async 
 
   const fixed = await applyBlowerModes(store, device.stoker, modes, held)
   t.deepEqual(fixed.applied, [{ name: 'Pit_Probe', sentinel: 165 }], 'the edited target moves ta: one POST, which is the whole fix')
-  t.deepEqual(written(device.posts.slice(2)).flat(), [FIRE_PROBES[0]], 'the restore wrote only the probe the cook edited: the other probe of that blower already sat at what auto wants')
-  t.is(device.posts.length, 3, 'two floors then one restore')
+  t.deepEqual(written(device.posts.slice(1)).flat(), [FIRE_PROBES[0]], 'the restore wrote only the probe the cook edited: the other probe of that blower already sat at what auto wants')
+  t.is(device.posts.length, 2, 'one floor batch then one restore')
 
   const restored = await device.poll()
   t.is(sensorOf(restored, 'Pit_Probe').ta, 165, 'the device took the edited target')
@@ -380,7 +380,7 @@ test('blower mode - a new grill clears the rows and gets written again', async (
 
   const first = await device.poll()
   await applyBlowerModes(store, device.stoker, modes, first)
-  t.is(device.posts.length, 2, 'the box was steered')
+  t.is(device.posts.length, 1, 'the box was steered')
   t.is(await store.getSentinel('Ambient'), FLOOR, 'the rows say so')
 
   const cleared = await store.clearSentinels()
@@ -389,7 +389,7 @@ test('blower mode - a new grill clears the rows and gets written again', async (
 
   const steered = await applyBlowerModes(store, device.stoker, modes, first)
   t.deepEqual(steered.applied.map((entry) => entry.name), ['Pit_Probe', 'Ambient'], 'the new box gets its channels written again')
-  t.is(device.posts.length, 4, 'the same sentinels are POSTed to the new device')
+  t.is(device.posts.length, 2, 'the same sentinels are POSTed to the new device')
   t.is(await store.getSentinel('Ambient'), FLOOR, 'and the rows are rewritten for it')
 
   await store.db.close()
@@ -462,7 +462,7 @@ test('blower mode - the rows survive a worker restart', async (t) => {
   await store.set('currentSession', hex)
   await store.set(blowerModeConfigKey(FIREBOX), 'off')
   await applyBlowerModes(store, device.stoker, modes, first)
-  t.is(device.posts.length, 2, 'the box was steered before the worker died')
+  t.is(device.posts.length, 1, 'the box was steered before the worker died')
 
   const held = await device.poll()
   t.is(blowerOf(held, FIREBOX).on, 0, 'and still running down when the worker quits')
@@ -476,7 +476,7 @@ test('blower mode - the rows survive a worker restart', async (t) => {
 
   const again = await applyBlowerModes(store, device.stoker, modes, held)
   t.is(again.applied.length, 0, 'the restarted worker does not re-POST a sentinel it already holds')
-  t.is(device.posts.length, 2, 'still two POSTs on the handler across the restart')
+  t.is(device.posts.length, 1, 'still one POST on the handler across the restart')
 
   const rows = await store.configRows('blower-sentinel:')
   t.deepEqual(rows.map((row) => row.key).sort(), [blowerSentinelConfigKey('Ambient'), blowerSentinelConfigKey('Pit_Probe')], 'and the restarted worker can find its rows without knowing the probe names')
@@ -507,13 +507,13 @@ test('blower mode - a refused write lands no row and is retried', async (t) => {
   t.is(steered.applied.length, 0, 'nothing is claimed as steered: the app does not believe a write it could not take')
   t.deepEqual(steered.refused.map((entry) => entry.name), ['Pit_Probe', 'Ambient'], 'both probes are reported refused, so the worker can say it once')
   t.deepEqual(steered.refused.map((entry) => entry.sentinel), [FLOOR, FLOOR], 'at the sentinel it tried to post')
-  t.is(device.taken(), 2, 'the handler took both POSTs even though it will not agree')
-  t.is(errors.length, 2, 'each refusal is said on the error channel')
+  t.is(device.taken(), 1, 'the handler took the batch even though it will not agree')
+  t.is(errors.length, 1, 'the refusal is said once on the error channel')
   t.is(await store.getSentinel('Pit_Probe'), null, 'no row lands for a refused write')
 
   const retried = await applyBlowerModes(store, stoker, modes, report)
   t.deepEqual(retried.refused.map((entry) => entry.name), ['Pit_Probe', 'Ambient'], 'the next poll retries the same sentinel')
-  t.is(device.taken(), 4, 'the retry reaches the handler again')
+  t.is(device.taken(), 2, 'the retry reaches the handler again')
 
   stoker.close()
   device.close()

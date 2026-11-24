@@ -46,6 +46,7 @@
     "bare-fs": "^4.0.1",
     "bare-http1": "^4.0.4",
     "bare-path": "^3.1.2",
+    "bare-querystring": "^1.1.0",
     "bare-storage": "^1.1.0",
     "bare-stream": "^2.2.1",
     "chart.js": "^4.6.1",
@@ -93,6 +94,10 @@
     "path": {
       "bare": "bare-path",
       "default": "path"
+    },
+    "querystring": {
+      "bare": "bare-querystring",
+      "default": "querystring"
     }
   }
 }

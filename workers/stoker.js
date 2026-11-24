@@ -1,4 +1,5 @@
 const { EventEmitter } = require('events')
+const querystring = require('querystring')
 const http = require('http')
 
 const ACCEPTED_WRITE_MARKER = 'Completed setting new configuration'
@@ -82,7 +83,7 @@ class Stoker extends EventEmitter {
   }
 
   async post (form) {
-    const body = String(new URLSearchParams(form))
+    const body = querystring.stringify(form)
 
     return await new Promise((resolve, reject) => {
       http.request('http://' + this.ip + '/stoker.Post_Handler', {
@@ -119,8 +120,15 @@ class Stoker extends EventEmitter {
     })
   }
 
-  async setTarget (sensorId, target) {
-    await this.post({ ['ta' + sensorId]: target })
+  // the stoker's form takes every field at once, so a batch of probe targets is
+  // one POST rather than one per probe: `sensorId -> target`
+  async setTargets (targets) {
+    const form = {}
+    for (const sensorId of Object.keys(targets)) {
+      form['ta' + sensorId] = targets[sensorId]
+    }
+
+    await this.post(form)
   }
 
   close () {
