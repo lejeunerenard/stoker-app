@@ -1,6 +1,6 @@
 import Chart from 'chart.js/auto'
 import 'chartjs-adapter-date-fns'
-import { isBlowerField, isTargetField, isStokerTargetField, STOKER_TARGET_FIELD_PREFIX } from '../../field-names.mjs'
+import { isBlowerField, isTargetField, isStokerTargetField, isLidOpenField, STOKER_TARGET_FIELD_PREFIX } from '../../field-names.mjs'
 
 export function chartStore (_, emitter) {
   let chart = null
@@ -94,6 +94,24 @@ export function chartStore (_, emitter) {
     }
   }
 
+  // the lid run is a transient flag, not a temperature: it rides the blower's
+  // hidden 0..1 axis, stepped so the interval's edges land on the polls that
+  // opened and closed it, and the amber dashed line tells it apart from the
+  // blower's slate band without competing with its fill
+  function lidOptions () {
+    return {
+      yAxisID: 'blower-axis',
+      order: 0,
+      clip: false,
+      stepped: true,
+      fill: false,
+      borderWidth: 2,
+      borderDash: [2, 3],
+      pointRadius: 0,
+      borderColor: 'rgba(217, 119, 6, 0.9)'
+    }
+  }
+
   function targetOptions () {
     return {
       yAxisID: 'y',
@@ -151,13 +169,15 @@ export function chartStore (_, emitter) {
       }
 
       if (!found) {
-        const styling = isBlowerField(label)
-          ? blowerOptions()
-          : isStokerTargetField(label)
-            ? stokerTargetOptions(label.slice(STOKER_TARGET_FIELD_PREFIX.length))
-            : isTargetField(label)
-              ? targetOptions()
-              : getOptions(label)
+        const styling = isLidOpenField(label)
+          ? lidOptions()
+          : isBlowerField(label)
+            ? blowerOptions()
+            : isStokerTargetField(label)
+              ? stokerTargetOptions(label.slice(STOKER_TARGET_FIELD_PREFIX.length))
+              : isTargetField(label)
+                ? targetOptions()
+                : getOptions(label)
 
         const opt = Object.assign({}, {
           label,
