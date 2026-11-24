@@ -11,7 +11,7 @@
   "scripts": {
     "build": "node build.mjs",
     "renderbuild": "node renderbuild.mjs",
-    "lint": "eslint --ignore-pattern **/bundle.js field-names.mjs stoker-address.js electron workers renderer tests",
+    "lint": "eslint --ignore-pattern **/bundle.js --ext .js,.mjs field-names.mjs stoker-address.js electron workers renderer tests",
     "test": "npm run lint; tape tests/**.js tests/**.mjs",
     "start": "npm run renderbuild && electron-forge start -- --no-updates",
     "package": "electron-forge package",

@@ -12,7 +12,7 @@ import storage from 'bare-storage'
 import StokerServer from './stoker-server.js'
 import { Store, toHex } from './store/index.mjs'
 import { LidDetect } from './lid-detect.mjs'
-import { LID_OPEN_FIELD, lidOpenSensorFromKey, lidSensorFromAirKey, LID_AIR_CONFIG_PREFIX, LID_MODE_CONFIG_KEY, LID_REF_CONFIG_KEY } from '../field-names.mjs'
+import { LID_OPEN_STATE_PREFIX, lidOpenSensorFromKey, lidAirConfigKey, lidSensorFromAirKey, LID_AIR_CONFIG_PREFIX, LID_MODE_CONFIG_KEY, LID_REF_CONFIG_KEY } from '../field-names.mjs'
 import HRPC from '../spec/hrpc/index.js'
 
 console.log('Starting worker')
@@ -73,6 +73,30 @@ const store = new Store({
 
 const lidDetect = new LidDetect()
 
+// the switches reach a running worker too, not just the boot read: the form
+// re-submit writes the row and the watcher applies it without a restart
+let lidMode = null
+
+store.onDidChange(LID_MODE_CONFIG_KEY, (value) => {
+  lidMode = value
+  lidDetect.setMode(value)
+})
+
+const lidAirWatched = new Set()
+
+// a role switch exists for every probe the grill reports, not just the ones
+// inference already calls air: the override is exactly what promotes a food
+// probe to the signal, and its watcher has to exist before the row is written
+function watchLidAir (data) {
+  for (const sensor of data.stoker.sensors || []) {
+    const key = lidAirConfigKey(sensor.name)
+    if (lidAirWatched.has(key)) continue
+
+    lidAirWatched.add(key)
+    store.onDidChange(key, (value) => lidDetect.setRole(sensor.name, value))
+  }
+}
+
 // Register handlers synchronously: the renderer is already connected over the
 // bridge and can send (e.g. `store:get`) before any await resumes this module
 rpc.onStoreGet(async ({ key }) => {
@@ -80,6 +104,15 @@ rpc.onStoreGet(async ({ key }) => {
 })
 
 rpc.onStoreSet(async ({ key, value }) => {
+  // lid switches ride setIfChanged: a Save Settings that submits the current
+  // option back over the persisted row should not rewrite it and ping every
+  // watcher, once per sensor per submit, forever
+  if (key === LID_MODE_CONFIG_KEY || key.indexOf(LID_AIR_CONFIG_PREFIX) === 0) {
+    await store.setIfChanged(key, value)
+
+    return { success: true }
+  }
+
   const success = await store.set(key, value)
   return { success }
 })
@@ -104,6 +137,64 @@ rpc.onDeleteSession(async ({ sessionId }) => {
 
 // per-poll/per-fetch chatter
 const DEBUG = false
+// what the detector decided, announced once per change rather than per poll:
+// the lid flip rides the stoker error channel tagged `lid`, a slot the
+// renderer holds alone — a new open replaces the older line and a close
+// clears it — while the missing gate stays a plain error line deduped by
+// message identity
+let lidOpenAnnounced = false
+let lidRefAnnounced = false
+
+function lidClock (at) {
+  const date = new Date(at)
+  const parts = [date.getHours(), date.getMinutes(), date.getSeconds()]
+
+  return parts.map((number, position) => {
+    if (position === 0 || number >= 10) return `${number}`
+
+    return `0${number}`
+  }).join(':')
+}
+
+function announceLid (lid, stamp) {
+  if (lid.open === 1) {
+    if (!lidOpenAnnounced) {
+      lidOpenAnnounced = true
+
+      let armedAt = Number(stamp)
+      for (const probe of lid.perProbe) {
+        if (probe.armed === 1 && probe.armedAt !== null) {
+          armedAt = probe.armedAt
+          break
+        }
+      }
+
+      stokerServer.emit('stoker:error', {
+        lid: `Lid open since ${lidClock(armedAt)}`
+      })
+    }
+  } else if (lid.open === 0) {
+    if (lidOpenAnnounced) {
+      stokerServer.emit('stoker:error', {
+        lid: null
+      })
+    }
+
+    lidOpenAnnounced = false
+  }
+
+  if (lid.noReference && lidMode !== 'off') {
+    if (!lidRefAnnounced) {
+      lidRefAnnounced = true
+      stokerServer.emit('stoker:error', {
+        message: 'Lid detection needs a food probe or an override'
+      })
+    }
+  } else if (!lid.noReference) {
+    lidRefAnnounced = false
+  }
+}
+
 const logDebug = DEBUG ? (line) => console.log(line) : () => {}
 
 // The single writer into the timeseries-db overlay: one record per stoker
@@ -114,8 +205,11 @@ const logDebug = DEBUG ? (line) => console.log(line) : () => {}
 stokerServer.on('data', async (data) => {
   try {
     await store.seedTargets(data)
+    watchLidAir(data)
     const stamp = new Date()
     const lid = lidDetect.observe(data, stamp)
+
+    announceLid(lid, stamp)
 
     const recorded = await store.recordStoker(data, stamp, lid.open)
     await store.persistLidState(lid.perProbe, lid.open, Number(stamp))
@@ -287,14 +381,15 @@ try {
 // found open on a previous boot resumes its event instead of waiting to plunge
 // again, and its rows carry the arm instant the persisted series proves
 async function initLid () {
-  lidDetect.setMode(await store.get(LID_MODE_CONFIG_KEY))
+  lidMode = await store.get(LID_MODE_CONFIG_KEY)
+  lidDetect.setMode(lidMode)
   lidDetect.setReference(await store.get(LID_REF_CONFIG_KEY))
 
   for (const row of await store.configRows(LID_AIR_CONFIG_PREFIX)) {
     lidDetect.setRole(lidSensorFromAirKey(row.key), row.value)
   }
 
-  for (const row of await store.configRows(`${LID_OPEN_FIELD}:`)) {
+  for (const row of await store.configRows(LID_OPEN_STATE_PREFIX)) {
     if (row.value === null) continue
 
     lidDetect.seed(lidOpenSensorFromKey(row.key), row.value)
@@ -325,8 +420,10 @@ stokerServer.on('stoker:setip', async (ip) => {
   // a new IP is a new device: its in-flight event is gone with it, both the
   // tracks held in memory and the rows a restart would otherwise seed back
   lidDetect.reset()
+  lidOpenAnnounced = false
+  lidRefAnnounced = false
   try {
-    for (const row of await store.configRows(`${LID_OPEN_FIELD}:`)) {
+    for (const row of await store.configRows(LID_OPEN_STATE_PREFIX)) {
       if (row.value === null) continue
 
       await store.set(row.key, null)
@@ -339,7 +436,7 @@ stokerServer.on('stoker:setip', async (ip) => {
 })
 
 stokerServer.on('stoker:not-found', () => rpc.stokerNotFound())
-stokerServer.on('stoker:error', ({ message }) => rpc.stokerError({ message }))
+stokerServer.on('stoker:error', (error) => rpc.stokerError(error))
 
 stokerServer.on('error', (e) => {
   console.log('error', e)

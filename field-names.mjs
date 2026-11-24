@@ -40,6 +40,11 @@ export function lidOpenSensorFromKey (key) {
   return key.slice(LID_OPEN_FIELD.length + 1)
 }
 
+// the prefix that bounds the lid state rows in the config namespace: `configRows`
+// asks for it, and a row key built by `lidOpenStateKey` is found by it and read
+// back by `lidOpenSensorFromKey`
+export const LID_OPEN_STATE_PREFIX = `${LID_OPEN_FIELD}:`
+
 export function blowerFieldId (name) {
   return name.slice(BLOWER_FIELD_PREFIX.length)
 }

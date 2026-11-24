@@ -1,5 +1,5 @@
 import html from 'choo/html'
-import { isSensorField, isBlowerField, blowerFieldId } from '../../field-names.mjs'
+import { isSensorField, isBlowerField, blowerFieldId, LID_OPEN_FIELD } from '../../field-names.mjs'
 
 function zeroPad (number) {
   const padding = number < 10 ? '0' : ''
@@ -52,6 +52,12 @@ export function renderLatest (state) {
     ? time.getHours() + ':' + zeroPad(time.getMinutes()) + ':' + zeroPad(time.getSeconds())
     : '—'
 
+  // the lid flag is its own row, not a sensor row: the widened `isSensorField`
+  // keeps it out of the sensor list, and a session that never recorded one
+  // shows no row at all — a closed reading it cannot prove is not shown either
+  const lidPoint = latest[LID_OPEN_FIELD]
+  const lidEl = lidPoint === undefined ? '' : html`<tr><td>Lid</td><td>${lidPoint.tempCurrent ? 'Open' : 'Closed'}</td><td></td></tr>`
+
   return html`
 <table>
   <tr><td colspan=3>Last Update ${timeCell}</td></tr>
@@ -59,5 +65,6 @@ export function renderLatest (state) {
   ${sensorEls}
   <tr><td colspan=3><b>Blowers</b></td></tr>
   ${blowerEls}
+  ${lidEl}
 </table>`
 }

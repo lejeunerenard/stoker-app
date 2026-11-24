@@ -1,4 +1,4 @@
-import { isSensorField, isBlowerField, blowerFieldId, targetConfigKey, blowerNameConfigKey, TARGET_FIELD_PREFIX } from '../../field-names.mjs'
+import { isSensorField, isBlowerField, blowerFieldId, targetConfigKey, blowerNameConfigKey, TARGET_FIELD_PREFIX, LID_MODE_CONFIG_KEY, LID_AIR_CONFIG_PREFIX, lidAirConfigKey } from '../../field-names.mjs'
 import { stokerAddress } from '../../stoker-address.js'
 const { toHex } = require('b4a')
 
@@ -11,6 +11,10 @@ export function stokerStore (state, emitter) {
     lastUpdate: null,
     stokerIP: null,
     errors: [],
+    // the lid claim gets its own slot: at most one line, the newest open run,
+    // so a form submit replacing the error list does not retire it and a new
+    // open never lists the older ones
+    lidNotice: null,
     sessions: [],
     sessionID: null,
     // current session key's hex: the prefix this session's targets are stored
@@ -69,6 +73,7 @@ export function stokerStore (state, emitter) {
     state.targets = {}
     state.blowerNames = {}
     state.configAsked = new Set()
+    state.lidNotice = null
     state.chartCursor = null
     state.chartSeen = new Map()
 
@@ -86,6 +91,23 @@ export function stokerStore (state, emitter) {
 
   // a sensor's target is only read the first time the session sees that sensor,
   // the poll that carried it is what names it
+  // what the stoker calls a probe: the roles are rows the worker reads at
+  // boot and watches live, so the form mirrors the persisted row instead of
+  // offering its default back over the grill's own value — resubmitting 'Auto'
+  // would delete an override the box is still using
+  function readLidSwitch (rowKey) {
+    if (state.configAsked.has(rowKey)) return
+
+    state.configAsked.add(rowKey)
+    emitter.once('store:get:' + rowKey, (value) => {
+      if (value === null) return
+
+      state.formState[rowKey] = value
+      emitter.emit(state.events.RENDER)
+    })
+    emitter.emit('store:get', rowKey)
+  }
+
   function readSensorConfig (sensorName) {
     if (state.sessionHex === null) return
 
@@ -147,6 +169,22 @@ export function stokerStore (state, emitter) {
         continue
       }
 
+      if (key === LID_MODE_CONFIG_KEY || key.indexOf(LID_AIR_CONFIG_PREFIX) === 0) {
+        if (value === '') continue
+
+        const switches = key === LID_MODE_CONFIG_KEY
+          ? ['auto', 'off']
+          : ['auto', 'air', 'food']
+
+        if (switches.indexOf(value) === -1) {
+          state.errors.push(`Lid setting ${value} is not a switch`)
+          continue
+        }
+
+        emitter.emit('store:set', key, value)
+        continue
+      }
+
       if (formKeys.indexOf(key) !== -1) {
         if (key === 'stokerIP') {
           if (value === '') continue
@@ -176,6 +214,13 @@ export function stokerStore (state, emitter) {
   // generic error from the stoker: the worker's message is what says what failed,
   // as the renderer only ever sees the poll request the failure happened on
   emitter.on('stoker:error', (error) => {
+    if (error && error.lid !== undefined) {
+      state.lidNotice = error.lid
+      emitter.emit(state.events.RENDER)
+
+      return
+    }
+
     addError(error && error.message ? error.message : `Stoker at ${state.stokerIP} returned an unexpected response`)
     emitter.emit(state.events.RENDER)
   })
@@ -245,7 +290,10 @@ export function stokerStore (state, emitter) {
         if (!state.configAsked.has(`name:${blowerId}`)) readBlowerName(blowerId)
       } else if (isSensorField(point.name) && !state.configAsked.has(point.name)) {
         readSensorConfig(point.name)
+        readLidSwitch(lidAirConfigKey(point.name))
       }
+
+      if (newPoints !== 0) readLidSwitch(LID_MODE_CONFIG_KEY)
 
       if (!dataset[point.name]) dataset[point.name] = []
       // chart.js's time scale takes numeric ms when `parsing` is off

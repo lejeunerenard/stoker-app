@@ -1,8 +1,8 @@
 import html from 'choo/html'
-import { textField, numberField } from './components/fields'
+import { textField, numberField, selectField } from './components/fields'
 import { menuView } from './components/menu'
 import { renderLatest } from './latest-stats'
-import { isSensorField, TARGET_FIELD_PREFIX } from '../../field-names.mjs'
+import { isSensorField, TARGET_FIELD_PREFIX, LID_MODE_CONFIG_KEY, lidAirConfigKey } from '../../field-names.mjs'
 
 export function mainView (state, emit) {
   // The chart (canvas) is on this route: open the live chart stream (no-op if
@@ -32,8 +32,31 @@ export function mainView (state, emit) {
   }
 
   const sensorFields = Object.keys(state.latest).filter(isSensorField)
+
+  // the lid switches ride the same form as the targets: the role select per
+  // sensor and one detection switch for the grill. They are keyed by the
+  // sensor name alone, the way the worker's rows are, because the override
+  // describes which probe plays where on the physical box, not per cook
+  const lidRoleOptions = [
+    { value: 'auto', text: 'Auto' },
+    { value: 'air', text: 'Air' },
+    { value: 'food', text: 'Food' }
+  ]
+  const lidModeOptions = [
+    { value: 'auto', text: 'Auto' },
+    { value: 'off', text: 'Off' }
+  ]
+
+  function selectedOf (key) {
+    const value = formState[key]
+    if (value === undefined || value === null || value === '') return []
+
+    return [value]
+  }
+
   const sensorSettings = sensorFields.map((name) => {
     const targetKey = `${TARGET_FIELD_PREFIX}${name}`
+    const roleKey = lidAirConfigKey(name)
 
     return html`
       ${numberField(targetKey,
@@ -41,6 +64,12 @@ export function mainView (state, emit) {
         fieldValue(targetKey, state.targets[name]), {
         oninput: fieldOnInput(targetKey)
         })
+      }
+      ${selectField(roleKey,
+        `Lid role ${name}`,
+        lidRoleOptions, {
+        oninput: fieldOnInput(roleKey)
+        }, selectedOf(roleKey))
       }
     `
   })
@@ -52,6 +81,7 @@ export function mainView (state, emit) {
   ${updateBanner}
   <div class="errors">
     ${state.errors.map((error) => html`<div class="error">${error}</div>`)}
+    ${state.lidNotice === null ? '' : html`<div class="error">${state.lidNotice}</div>`}
   </div>
     <div class="session-manager">
       <label for="session">Session</label>
@@ -69,6 +99,12 @@ export function mainView (state, emit) {
               formState.stokerIP, {
               oninput: stokerIPOnInput
               })
+            }
+            ${selectField(LID_MODE_CONFIG_KEY,
+              'Lid detection',
+              lidModeOptions, {
+              oninput: fieldOnInput(LID_MODE_CONFIG_KEY)
+              }, selectedOf(LID_MODE_CONFIG_KEY))
             }
             ${sensorSettings}
             <div class="measure">

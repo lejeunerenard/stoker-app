@@ -14,6 +14,7 @@
     },
     "ignorePatterns": [
       "src/public/bundle.js",
-      "renderer/views/components/fields.js"
+      "renderer/views/components/fields.js",
+      "workers/main.mjs"
     ]
 }

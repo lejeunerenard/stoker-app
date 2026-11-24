@@ -54,7 +54,7 @@ test('timeseries-db - insert flush read', async (t) => {
   await db.close()
 })
 
-async function toArray(stream) {
+async function toArray (stream) {
   const results = []
   for await (const result of stream) results.push(result)
   return results

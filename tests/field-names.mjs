@@ -4,12 +4,17 @@ import {
   TARGET_FIELD_PREFIX,
   STOKER_TARGET_FIELD_PREFIX,
   LID_OPEN_FIELD,
+  LID_OPEN_STATE_PREFIX,
+  LID_AIR_CONFIG_PREFIX,
   isBlowerField,
   isTargetField,
   isStokerTargetField,
   isSensorField,
   isLidOpenField,
-  lidOpenStateKey
+  lidOpenStateKey,
+  lidOpenSensorFromKey,
+  lidAirConfigKey,
+  lidSensorFromAirKey
 } from '../field-names.mjs'
 
 const blower = `${BLOWER_FIELD_PREFIX}500000002BEE5C3A`
@@ -52,6 +57,11 @@ test('field names - a field is exactly one kind', (t) => {
   t.equal(lidOpenStateKey('BGE_Temp'), `${LID_OPEN_FIELD}:BGE_Temp`, 'the persisted lid row is keyed by the sensor it belongs to')
   t.equal(isSensorField('lid-open-probe'), true, 'a sensor named after the lid field stays a sensor: the lid field is exact')
   t.equal(lidOpenStateKey('BGE_Temp') !== LID_OPEN_FIELD, true, 'the state row and the series field are different names')
+
+  t.equal(LID_OPEN_STATE_PREFIX, `${LID_OPEN_FIELD}:`, 'the state-row prefix is the field plus its colon, so `configRows` bounds exactly the lid rows')
+  t.equal(lidOpenSensorFromKey(lidOpenStateKey('BGE_Temp')), 'BGE_Temp', 'a state row key built and read back names the same sensor')
+  t.equal(lidAirConfigKey('BGE_Temp'), `${LID_AIR_CONFIG_PREFIX}BGE_Temp`, 'a role key names the sensor only, not a session: the switch says which probe plays where on the box')
+  t.equal(lidSensorFromAirKey(lidAirConfigKey('BGE_Temp')), 'BGE_Temp', 'a role row key built and read back names the same sensor')
 
   t.end()
 })

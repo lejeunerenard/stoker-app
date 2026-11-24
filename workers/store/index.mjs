@@ -194,7 +194,7 @@ export class Store {
     // matching gte+lte identity: a gte-only bound is an open range scan and
     // would include other sessions' series
     const bound = { measurement: MEASUREMENT, tags }
-    let points = []
+    const points = []
     for await (const row of await this.ts.findSeries({ gte: bound, lte: bound })) {
       const identity = { measurement: MEASUREMENT, tags: row.tags, field: row.field }
       const search = since
@@ -213,7 +213,7 @@ export class Store {
   // one line per poll timestamp grouping the fields recorded by `recordStoker`
   // (sensor name → temp, `target-<name>` → target, `stoker-target-<name>` → the
   // stoker's own target, `blower-<id>` → 0/1 unwrapped back to the blower id)
-  async *exportSession (sessionId) {
+  async * exportSession (sessionId) {
     const session = await this.db.get(`@${NS}/session`, { id: sessionId })
     // exporting a deleted session still yields its datapoints: the header just
     // drops out

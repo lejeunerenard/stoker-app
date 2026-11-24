@@ -201,3 +201,103 @@ test('the worker graph obeys the rules Bare checks at load time', async (t) => {
     return path.extname(file) === '.mjs' || path.extname(file) === '.js'
   }), 'no module of the worker graph relies on an extension Bare does not have a rule for')
 })
+
+// the second class only Bare's worker reports: a name a module CALLS without
+// importing or declaring is a free identifier — a `ReferenceError` at the first
+// poll, which no link check sees and, for the entry point, no linter either
+// (the pinned eslint cannot parse the top-level awaits there). Every called
+// bare name of every module of the graph has to resolve to an import or a
+// declaration in the same file
+function stripped (src) {
+  let out = src.replace(/\/\*[\s\S]*?\*\//g, '')
+  out = out.replace(/\/\/[^\n]*/g, '')
+
+  return out.replace(/(['"`])(?:\\.|(?!\1)[\s\S])*?\1/g, ' ')
+}
+
+const reserved = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'typeof', 'new', 'delete', 'await', 'async', 'in', 'of', 'do', 'else', 'function', 'class', 'const', 'let', 'var', 'import', 'export', 'super', 'constructor', 'case', 'default'])
+const global = new Set(['require', 'Number', 'String', 'Boolean', 'Array', 'Object', 'Date', 'Error', 'Promise', 'Map', 'Set', 'JSON', 'Math', 'Buffer', 'setTimeout', 'setInterval', 'clearInterval', 'clearTimeout', 'parseFloat', 'parseInt', 'isNaN', 'isFinite'])
+
+function bound (src) {
+  const names = new Set()
+  for (const match of src.matchAll(/(?:^|\n)\s*(?:import|export)\s+([\s\S]*?)\s+from\s/g)) {
+    const part = match[1].trim()
+    if (part.startsWith('{')) {
+      for (const entry of part.slice(1, -1).split(',')) {
+        const bits = entry.trim().split(/\s+as\s+/)
+        if (bits[0] && bits[0] !== '*') names.add(bits[bits.length - 1])
+      }
+    } else if (/^[A-Za-z_$][\w$]*$/.test(part)) names.add(part)
+  }
+
+  for (const match of src.matchAll(/\{([^}]*)\}\s*=\s*require/g)) {
+    for (const entry of match[1].split(',')) {
+      const bits = entry.trim().split(/\s+as\s+/)
+      if (bits[0]) names.add(bits[bits.length - 1])
+    }
+  }
+
+  for (const match of src.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g)) names.add(match[1])
+  for (const match of src.matchAll(/function\s*\*?\s*([A-Za-z_$][\w$]*)/g)) names.add(match[1])
+  for (const match of src.matchAll(/(?:^|\n)\s*(?:async\s*\*?\s*)?([A-Za-z_$][\w$]*)\s*\(/gm)) names.add(match[1])
+
+  return names
+}
+
+function unresolved (src) {
+  const clean = stripped(src)
+  const hold = bound(clean)
+  const missing = []
+
+  for (const match of clean.matchAll(/(?<![\w.$])([A-Za-z_$][\w$]*)\s*\(/g)) {
+    const name = match[1]
+    if (hold.has(name) || reserved.has(name) || global.has(name)) continue
+    if (missing.indexOf(name) === -1) missing.push(name)
+  }
+
+  return missing
+}
+
+test('a called name without an import or declaration is reported', async (t) => {
+  const bad = `
+import { Store } from './store/index.mjs'
+
+async function read (rows) {
+  return rows.map ((row) => store.set (lidOpenSensorFromKey (row.key), null))
+}
+`
+
+  t.deepEqual(unresolved(bad), ['lidOpenSensorFromKey'], 'the checker sees the free identifier, not the comment prose beside it')
+
+  const fine = `
+import { Store } from './store/index.mjs'
+
+async function read (rows) {
+  return rows.map ((row) => Store.set (row.key, null))
+}
+`
+
+  t.deepEqual(unresolved(fine), [], 'and a name the module does import resolves clean')
+})
+
+test('every name the worker modules call resolves', async (t) => {
+  const found = []
+  for (const module of [
+    'field-names.mjs',
+    'spec/hrpc/index.js',
+    'spec/hrpc/messages.js',
+    'spec/hyperdb/index.js',
+    'spec/hyperdb/messages.js',
+    'stoker-address.js',
+    'workers/lid-detect.mjs',
+    'workers/main.mjs',
+    'workers/stoker-server.js',
+    'workers/stoker.js',
+    'workers/store/index.mjs'
+  ]) {
+    const missing = unresolved(read(path.join(ROOT, module)))
+    if (missing.length) found.push(`${module}: ${missing.join(', ')}`)
+  }
+
+  t.deepEqual(found, [], 'no module of the worker graph calls a name it neither imports nor declares')
+})
