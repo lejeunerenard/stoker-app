@@ -11,6 +11,8 @@ import goodbye from 'graceful-goodbye'
 import storage from 'bare-storage'
 import StokerServer from './stoker-server.js'
 import { Store, toHex } from './store/index.mjs'
+import { LidDetect } from './lid-detect.mjs'
+import { LID_OPEN_FIELD, lidOpenSensorFromKey, lidSensorFromAirKey, LID_AIR_CONFIG_PREFIX, LID_MODE_CONFIG_KEY, LID_REF_CONFIG_KEY } from '../field-names.mjs'
 import HRPC from '../spec/hrpc/index.js'
 
 console.log('Starting worker')
@@ -69,6 +71,8 @@ const store = new Store({
   path: path.join(updaterConfig.dir, 'stoker-ii')
 })
 
+const lidDetect = new LidDetect()
+
 // Register handlers synchronously: the renderer is already connected over the
 // bridge and can send (e.g. `store:get`) before any await resumes this module
 rpc.onStoreGet(async ({ key }) => {
@@ -111,7 +115,10 @@ stokerServer.on('data', async (data) => {
   try {
     await store.seedTargets(data)
     const stamp = new Date()
-    const recorded = await store.recordStoker(data, stamp)
+    const lid = lidDetect.observe(data, stamp)
+
+    const recorded = await store.recordStoker(data, stamp, lid.open)
+    await store.persistLidState(lid.perProbe, lid.open, Number(stamp))
     logDebug(`recorded ${recorded.length} datapoints`)
 
     const { written, failed } = await store.recordBlowerNames(data.stoker.blowers)
@@ -276,20 +283,59 @@ try {
 } catch (err) {
   console.log('boot config read error', err)
 }
+// Lid detection reads its switches and persisted event rows at boot: a box
+// found open on a previous boot resumes its event instead of waiting to plunge
+// again, and its rows carry the arm instant the persisted series proves
+async function initLid () {
+  lidDetect.setMode(await store.get(LID_MODE_CONFIG_KEY))
+  lidDetect.setReference(await store.get(LID_REF_CONFIG_KEY))
+
+  for (const row of await store.configRows(LID_AIR_CONFIG_PREFIX)) {
+    lidDetect.setRole(lidSensorFromAirKey(row.key), row.value)
+  }
+
+  for (const row of await store.configRows(`${LID_OPEN_FIELD}:`)) {
+    if (row.value === null) continue
+
+    lidDetect.seed(lidOpenSensorFromKey(row.key), row.value)
+  }
+}
+
+try {
+  await initLid()
+} catch (err) {
+  console.log('lid boot setup error', err)
+}
+
 if (stokerIP) {
   stokerServer.emit('stoker:setip', stokerIP)
 } else {
   stokerServer.emit('stoker:setip', STOKER_IP)
   store.set('stokerIP', STOKER_IP).catch((err) => console.log('store set error', err))
 }
+// on a first-ever boot the `stokerIP` write above lands after this watcher
+// registers, so a fresh install re-emits `stoker:setip` once more: harmless
+// here because that boot has no lid rows to clear and empty tracks to reset
 store.onDidChange('stokerIP', (newIP, oldIP) => {
   if (newIP !== oldIP) {
     stokerServer.emit('stoker:setip', newIP)
   }
 })
-stokerServer.on('stoker:setip', (ip) => {
-  // unawaited: a rejection here would be an unhandled one
-  store.set('stokerIP', ip).catch((err) => console.log('store set error', err))
+stokerServer.on('stoker:setip', async (ip) => {
+  // a new IP is a new device: its in-flight event is gone with it, both the
+  // tracks held in memory and the rows a restart would otherwise seed back
+  lidDetect.reset()
+  try {
+    for (const row of await store.configRows(`${LID_OPEN_FIELD}:`)) {
+      if (row.value === null) continue
+
+      await store.set(row.key, null)
+    }
+
+    await store.set('stokerIP', ip)
+  } catch (err) {
+    console.log('stoker:setip error', err)
+  }
 })
 
 stokerServer.on('stoker:not-found', () => rpc.stokerNotFound())

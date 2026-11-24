@@ -187,6 +187,7 @@ test('the worker graph obeys the rules Bare checks at load time', async (t) => {
     'spec/hyperdb/index.js',
     'spec/hyperdb/messages.js',
     'stoker-address.js',
+    'workers/lid-detect.mjs',
     'workers/main.mjs',
     'workers/stoker-server.js',
     'workers/stoker.js',

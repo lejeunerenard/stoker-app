@@ -3,10 +3,13 @@ import {
   BLOWER_FIELD_PREFIX,
   TARGET_FIELD_PREFIX,
   STOKER_TARGET_FIELD_PREFIX,
+  LID_OPEN_FIELD,
   isBlowerField,
   isTargetField,
   isStokerTargetField,
-  isSensorField
+  isSensorField,
+  isLidOpenField,
+  lidOpenStateKey
 } from '../field-names.mjs'
 
 const blower = `${BLOWER_FIELD_PREFIX}500000002BEE5C3A`
@@ -37,6 +40,18 @@ test('field names - a field is exactly one kind', (t) => {
   t.equal(isSensorField('stoker-probe'), true, 'a sensor the device itself calls stoker- is still only a sensor')
   t.equal(isSensorField(`${STOKER_TARGET_FIELD_PREFIX}stoker-probe`), false, 'that sensor still keeps one device target series of its own')
   t.equal(isTargetField(`${TARGET_FIELD_PREFIX}stoker-probe`), true, 'the form field for that sensor is still a session target field')
+
+  t.equal(isLidOpenField(LID_OPEN_FIELD), true, 'the lid flag is its own field')
+  t.equal(isSensorField(LID_OPEN_FIELD), false, 'the lid flag is never a sensor')
+  t.equal(isBlowerField(LID_OPEN_FIELD), false, 'the lid flag is not a blower flag')
+  t.equal(isTargetField(LID_OPEN_FIELD), false, 'the lid flag is not a session target')
+  t.equal(isStokerTargetField(LID_OPEN_FIELD), false, 'the lid flag is not a device target')
+
+  t.equal(isLidOpenField(`${LID_OPEN_FIELD}:BGE_Temp`), false, 'the persisted lid row is not a series field')
+  t.equal(isSensorField(`${LID_OPEN_FIELD}:BGE_Temp`), true, 'the exact-match guard leaves the row name alone to the config namespace, which never reaches the series namespace')
+  t.equal(lidOpenStateKey('BGE_Temp'), `${LID_OPEN_FIELD}:BGE_Temp`, 'the persisted lid row is keyed by the sensor it belongs to')
+  t.equal(isSensorField('lid-open-probe'), true, 'a sensor named after the lid field stays a sensor: the lid field is exact')
+  t.equal(lidOpenStateKey('BGE_Temp') !== LID_OPEN_FIELD, true, 'the state row and the series field are different names')
 
   t.end()
 })

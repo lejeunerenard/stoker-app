@@ -3,7 +3,8 @@ import CorestoreStorage from 'hypercore-storage'
 import assert from 'assert'
 import def from '../../spec/hyperdb/index.js'
 import Timeseries from 'timeseries-db'
-import { BLOWER_FIELD_PREFIX, TARGET_FIELD_PREFIX, STOKER_TARGET_FIELD_PREFIX, targetConfigKey, blowerNameConfigKey } from '../../field-names.mjs'
+import { BLOWER_FIELD_PREFIX, TARGET_FIELD_PREFIX, STOKER_TARGET_FIELD_PREFIX, targetConfigKey, blowerNameConfigKey, LID_OPEN_FIELD, isLidOpenField, lidOpenStateKey } from '../../field-names.mjs'
+import { ROLE_AIR } from '../lid-detect.mjs'
 
 const NS = 'stoker-app'
 
@@ -24,6 +25,18 @@ function errorMessage (err) {
   if (err instanceof Error) return err.code ? `${err.code} ${err.message}` : err.message
 
   return String(err)
+}
+
+// a config row written only when it does not already carry the value: object
+// rows (the persisted lid state) compare by their content, so a row rewritten
+// every poll with the same content writes nothing
+function sameValue (left, right) {
+  if (left === right) return true
+  if (left === null || right === null) return false
+  if (typeof left !== typeof right) return false
+  if (typeof left !== 'object') return false
+
+  return JSON.stringify(left) === JSON.stringify(right)
 }
 
 // queue links swallow errors so a failed write cannot poison later links
@@ -127,7 +140,7 @@ export class Store {
   // ×10 like temps so ÷10 on read is 1/0), committed in a single flush. The
   // active session is read inside the closure: the tag is whatever session is
   // current when this batch commits
-  async recordStoker (data, timestamp = new Date()) {
+  async recordStoker (data, timestamp = new Date(), lidOpen = null) {
     const recorded = []
 
     return this.dbWrite(async () => {
@@ -156,6 +169,11 @@ export class Store {
       for (const blower of data.stoker.blowers || []) {
         await this.ts.insert(MEASUREMENT, tags, BLOWER_FIELD_PREFIX + blower.id, timestamp, blower.on ? 10 : 0)
         recorded.push({ name: BLOWER_FIELD_PREFIX + blower.id, tempCurrent: blower.on ? 1 : 0, timestamp })
+      }
+
+      if (lidOpen === 0 || lidOpen === 1) {
+        await this.ts.insert(MEASUREMENT, tags, LID_OPEN_FIELD, timestamp, lidOpen ? 10 : 0)
+        recorded.push({ name: LID_OPEN_FIELD, tempCurrent: lidOpen ? 1 : 0, timestamp })
       }
 
       await this.ts.flush()
@@ -220,7 +238,8 @@ export class Store {
         sensors: group.sensors,
         targets: group.targets,
         stokerTargets: group.stokerTargets,
-        blowers: group.blowers
+        blowers: group.blowers,
+        lidOpen: group.lidOpen
       }
       group = null
       return JSON.stringify(record)
@@ -232,10 +251,12 @@ export class Store {
         const line = flush()
         if (line !== null) yield line
         groupKey = timestamp
-        group = { sensors: {}, targets: {}, stokerTargets: {}, blowers: {} }
+        group = { sensors: {}, targets: {}, stokerTargets: {}, blowers: {}, lidOpen: null }
       }
       if (point.name.startsWith(BLOWER_FIELD_PREFIX)) {
         group.blowers[point.name.slice(BLOWER_FIELD_PREFIX.length)] = point.tempCurrent
+      } else if (isLidOpenField(point.name)) {
+        group.lidOpen = point.tempCurrent
       } else if (point.name.startsWith(STOKER_TARGET_FIELD_PREFIX)) {
         group.stokerTargets[point.name.slice(STOKER_TARGET_FIELD_PREFIX.length)] = point.tempCurrent
       } else if (point.name.startsWith(TARGET_FIELD_PREFIX)) {
@@ -353,7 +374,7 @@ export class Store {
 
     const committed = this.dbWrite(async () => {
       existing = await this.configGet(key)
-      if (existing !== null && existing.value === value) return false
+      if (existing !== null && sameValue(existing.value, value)) return false
 
       changed = true
       await this.configSet(key, value)
@@ -388,6 +409,44 @@ export class Store {
     }
 
     return { written, failed }
+  }
+
+  // the lid event is a fact about the physical box, so its row is keyed by
+  // sensor name alone: session-scoping it would end an event mid-cook on a
+  // session switch. A poll the detector made no claim on writes nothing, which
+  // is what keeps an arm instant that the box is still inside alive across a
+  // mode switch and a restart instead of recording a box it never claimed closed
+  async persistLidState (claims, open, stamp) {
+    if (open === null) return []
+
+    const at = Number(stamp)
+    const written = []
+
+    for (const probe of claims) {
+      if (probe.role !== ROLE_AIR) continue
+
+      const value = probe.armed === 1 ? { armedAt: probe.armedAt, since: at } : null
+
+      if (await this.setIfChanged(lidOpenStateKey(probe.name), value)) written.push(probe.name)
+    }
+
+    return written
+  }
+
+  // config rows under a key prefix: what a restarted worker reads back before
+  // it seeds its tracks, since it cannot know the sensor names it persisted.
+  // The upper bound only narrows the scan (keys sorted above it can still only
+  // be missed if their first post-prefix byte orders beyond it, which device
+  // names never do); the filter is what excludes everything scanned within
+  async configRows (prefix) {
+    const rows = []
+    for (const entry of await this.db.find(`@${NS}/config`, { gte: { key: prefix }, lte: { key: `${prefix}\uffff` } }).toArray()) {
+      if (!entry.key.startsWith(prefix)) continue
+
+      rows.push({ key: entry.key, value: entry.value })
+    }
+
+    return rows
   }
 
   async get (key) {

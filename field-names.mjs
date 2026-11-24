@@ -10,6 +10,7 @@ export const BLOWER_FIELD_PREFIX = 'blower-'
 export const TARGET_FIELD_PREFIX = 'target-'
 export const TARGET_CONFIG_PREFIX = 'target:'
 export const STOKER_TARGET_FIELD_PREFIX = 'stoker-target-'
+export const LID_OPEN_FIELD = 'lid-open'
 
 export function isBlowerField (name) {
   return name.indexOf(BLOWER_FIELD_PREFIX) === 0
@@ -23,8 +24,20 @@ export function isStokerTargetField (name) {
   return name.indexOf(STOKER_TARGET_FIELD_PREFIX) === 0
 }
 
+export function isLidOpenField (name) {
+  return name === LID_OPEN_FIELD
+}
+
 export function isSensorField (name) {
-  return !isBlowerField(name) && !isTargetField(name) && !isStokerTargetField(name)
+  return !isBlowerField(name) && !isTargetField(name) && !isStokerTargetField(name) && !isLidOpenField(name)
+}
+
+export function lidOpenStateKey (sensorName) {
+  return `${LID_OPEN_FIELD}:${sensorName}`
+}
+
+export function lidOpenSensorFromKey (key) {
+  return key.slice(LID_OPEN_FIELD.length + 1)
 }
 
 export function blowerFieldId (name) {
@@ -42,4 +55,16 @@ export const BLOWER_NAME_CONFIG_PREFIX = 'blowerName:'
 
 export function blowerNameConfigKey (blowerId) {
   return `${BLOWER_NAME_CONFIG_PREFIX}${blowerId}`
+}
+
+export const LID_MODE_CONFIG_KEY = 'lid-mode'
+export const LID_REF_CONFIG_KEY = 'lid-ref'
+export const LID_AIR_CONFIG_PREFIX = 'lid-air:'
+
+export function lidAirConfigKey (sensorName) {
+  return `${LID_AIR_CONFIG_PREFIX}${sensorName}`
+}
+
+export function lidSensorFromAirKey (key) {
+  return key.slice(LID_AIR_CONFIG_PREFIX.length)
 }
