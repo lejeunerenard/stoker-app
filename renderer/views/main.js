@@ -2,7 +2,7 @@ import html from 'choo/html'
 import { textField, numberField, selectField } from './components/fields'
 import { menuView } from './components/menu'
 import { renderLatest } from './latest-stats'
-import { isSensorField, TARGET_FIELD_PREFIX, LID_MODE_CONFIG_KEY, lidAirConfigKey } from '../../field-names.mjs'
+import { isSensorField, isBlowerField, blowerFieldId, TARGET_FIELD_PREFIX, LID_MODE_CONFIG_KEY, lidAirConfigKey, blowerModeConfigKey } from '../../field-names.mjs'
 
 export function mainView (state, emit) {
   // The chart (canvas) is on this route: open the live chart stream (no-op if
@@ -46,6 +46,11 @@ export function mainView (state, emit) {
     { value: 'auto', text: 'Auto' },
     { value: 'off', text: 'Off' }
   ]
+  const blowerModeOptions = [
+    { value: 'auto', text: 'Auto' },
+    { value: 'on', text: 'On' },
+    { value: 'off', text: 'Off' }
+  ]
 
   function selectedOf (key) {
     const value = formState[key]
@@ -53,6 +58,22 @@ export function mainView (state, emit) {
 
     return [value]
   }
+
+  const blowerFields = Object.keys(state.latest).filter(isBlowerField)
+  const blowerSettings = blowerFields.map((field) => {
+    const blowerId = blowerFieldId(field)
+    const key = blowerModeConfigKey(blowerId)
+    const label = state.blowerNames[blowerId] || blowerId
+
+    return html`
+      ${selectField(key,
+        `Blower mode ${label}`,
+        blowerModeOptions, {
+        oninput: fieldOnInput(key)
+        }, selectedOf(key))
+      }
+    `
+  })
 
   const sensorSettings = sensorFields.map((name) => {
     const targetKey = `${TARGET_FIELD_PREFIX}${name}`
@@ -107,6 +128,7 @@ export function mainView (state, emit) {
               }, selectedOf(LID_MODE_CONFIG_KEY))
             }
             ${sensorSettings}
+            ${blowerSettings}
             <div class="measure">
               <input type="submit" value="Save Settings" class="b ph3 pv2 input-reset bn bg-green grow pointer f6 dib white">
             </div>

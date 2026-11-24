@@ -1,7 +1,13 @@
 const { EventEmitter } = require('events')
 const http = require('http')
 
+const ACCEPTED_WRITE_MARKER = 'Completed setting new configuration'
+
 class Stoker extends EventEmitter {
+  static isAcceptedWrite (html) {
+    return html.indexOf(ACCEPTED_WRITE_MARKER) !== -1
+  }
+
   constructor (ip, pollPeriod = 5 * 1000) {
     super()
     this.ip = ip
@@ -73,6 +79,48 @@ class Stoker extends EventEmitter {
   pollData (period) {
     clearInterval(this._pollInterval)
     this._pollInterval = setInterval(this.getData.bind(this), period)
+  }
+
+  async post (form) {
+    const body = String(new URLSearchParams(form))
+
+    return await new Promise((resolve, reject) => {
+      http.request('http://' + this.ip + '/stoker.Post_Handler', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Length': Buffer.byteLength(body)
+        },
+        responseType: 'text'
+      })
+        .setTimeout(5 * 1000)
+        .on('response', (res) => {
+          let html = ''
+          res
+            .on('data', (chunk) => {
+              html += chunk.toString()
+            })
+            .on('end', () => {
+              if (res.statusCode !== 200) {
+                reject(new Error(`stoker refused the write: ${html}`))
+              } else if (!Stoker.isAcceptedWrite(html)) {
+                reject(new Error(`stoker did not accept the configuration: ${html}`))
+              } else {
+                this.emit('post', form)
+                resolve()
+              }
+            })
+        })
+        .on('error', (e) => reject(e))
+        .end(body)
+    }).catch((e) => {
+      this.emit('error', e)
+      throw e
+    })
+  }
+
+  async setTarget (sensorId, target) {
+    await this.post({ ['ta' + sensorId]: target })
   }
 
   close () {

@@ -6,7 +6,9 @@ import {
   LID_OPEN_FIELD,
   LID_OPEN_STATE_PREFIX,
   LID_AIR_CONFIG_PREFIX,
+  TARGET_CONFIG_PREFIX,
   isBlowerField,
+  blowerFieldId,
   isTargetField,
   isStokerTargetField,
   isSensorField,
@@ -14,7 +16,13 @@ import {
   lidOpenStateKey,
   lidOpenSensorFromKey,
   lidAirConfigKey,
-  lidSensorFromAirKey
+  lidSensorFromAirKey,
+  BLOWER_MODE_CONFIG_PREFIX,
+  blowerModeConfigKey,
+  blowerModeFromKey,
+  BLOWER_SENTINEL_CONFIG_PREFIX,
+  blowerSentinelConfigKey,
+  blowerSentinelSensorFromKey
 } from '../field-names.mjs'
 
 const blower = `${BLOWER_FIELD_PREFIX}500000002BEE5C3A`
@@ -62,6 +70,28 @@ test('field names - a field is exactly one kind', (t) => {
   t.equal(lidOpenSensorFromKey(lidOpenStateKey('BGE_Temp')), 'BGE_Temp', 'a state row key built and read back names the same sensor')
   t.equal(lidAirConfigKey('BGE_Temp'), `${LID_AIR_CONFIG_PREFIX}BGE_Temp`, 'a role key names the sensor only, not a session: the switch says which probe plays where on the box')
   t.equal(lidSensorFromAirKey(lidAirConfigKey('BGE_Temp')), 'BGE_Temp', 'a role row key built and read back names the same sensor')
+
+  t.test('blower mode and sentinel rows are config keys only', (t) => {
+    const blowerId = blowerFieldId(blower)
+
+    t.equal(blowerModeConfigKey(blowerId), `${BLOWER_MODE_CONFIG_PREFIX}${blowerId}`, 'the mode row is keyed by the blower id the chart knows the flag by')
+    t.equal(blowerModeFromKey(blowerModeConfigKey(blowerId)), blowerId, 'and its key names that blower back')
+    t.equal(blowerSentinelConfigKey('BGE_Temp'), `${BLOWER_SENTINEL_CONFIG_PREFIX}BGE_Temp`, 'the sentinel row is keyed by the sensor name only, not the session: it is a fact about the box')
+    t.equal(blowerSentinelSensorFromKey(blowerSentinelConfigKey('BGE_Temp')), 'BGE_Temp', 'and its key names that probe back')
+
+    t.equal(blowerModeConfigKey(blowerId) !== blower, true, 'the mode row and the blower flag series never take the same name')
+    t.equal(blowerModeConfigKey(blowerId).indexOf(BLOWER_SENTINEL_CONFIG_PREFIX) !== 0, true, 'the mode rows never ride the sentinel scan')
+    t.equal(blowerSentinelConfigKey('BGE_Temp').indexOf(BLOWER_MODE_CONFIG_PREFIX) !== 0, true, 'and the sentinel rows never ride the mode scan')
+    t.equal(blowerModeConfigKey(blowerId).indexOf(LID_AIR_CONFIG_PREFIX) !== 0, true, 'nor either blower row ride the lid role scan the boot read runs')
+    t.equal(blowerModeConfigKey(blowerId).indexOf(TARGET_CONFIG_PREFIX) !== 0, true, 'a blower switch is never a session target row, which is session-scoped')
+    t.equal(blowerSentinelConfigKey('BGE_Temp').indexOf(LID_OPEN_STATE_PREFIX) !== 0, true, 'nor a persisted lid state row, which a restart seeds back')
+
+    t.equal(isSensorField(blowerModeConfigKey(blowerId)), false, 'a mode row key never reads as a sensor field, so it can grow no stats or chart row')
+    t.equal(blowerFieldId(blowerModeConfigKey(blowerId)) !== blowerId, true, 'and it never names a blower flag series: the flag is `blower-` straight to the id')
+    t.equal(isSensorField(blowerSentinelConfigKey('BGE_Temp')), false, 'and a sentinel row key never reads as a sensor either: neither prefix can grow a stats or chart row')
+
+    t.end()
+  })
 
   t.end()
 })

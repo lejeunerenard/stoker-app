@@ -25,7 +25,7 @@ function contents (src) {
   const exports = new Set()
   let hasDefault = false
 
-  for (const match of src.matchAll(/export\s+(?:const|let|var|class|function)\s+([A-Za-z_$][\w$]*)/g)) exports.add(match[1])
+  for (const match of src.matchAll(/export\s+(?:async\s+function|const|let|var|class|function)\s+([A-Za-z_$][\w$]*)/g)) exports.add(match[1])
   for (const match of src.matchAll(/export\s*\{([^}]*)\}/g)) {
     for (const part of match[1].split(',')) {
       const bits = part.trim().split(/\s+as\s+/)
@@ -187,6 +187,7 @@ test('the worker graph obeys the rules Bare checks at load time', async (t) => {
     'spec/hyperdb/index.js',
     'spec/hyperdb/messages.js',
     'stoker-address.js',
+    'workers/blower-mode.mjs',
     'workers/lid-detect.mjs',
     'workers/main.mjs',
     'workers/stoker-server.js',
@@ -239,7 +240,7 @@ function bound (src) {
 
   for (const match of src.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g)) names.add(match[1])
   for (const match of src.matchAll(/function\s*\*?\s*([A-Za-z_$][\w$]*)/g)) names.add(match[1])
-  for (const match of src.matchAll(/(?:^|\n)\s*(?:async\s*\*?\s*)?([A-Za-z_$][\w$]*)\s*\(/gm)) names.add(match[1])
+  for (const match of src.matchAll(/(?:^|\n)\s*(?:async\s*\*?\s*|static\s+async\s*\*?\s*|static\s+)?([A-Za-z_$][\w$]*)\s*\(/gm)) names.add(match[1])
 
   return names
 }
@@ -278,6 +279,20 @@ async function read (rows) {
 `
 
   t.deepEqual(unresolved(fine), [], 'and a name the module does import resolves clean')
+
+  const classed = `
+class Stoker extends EventEmitter {
+  static isAcceptedWrite (html) {
+    return html.indexOf(ACCEPTED_WRITE_MARKER) !== -1
+  }
+
+  async setTarget (sensorId, target) {
+    await this.post({ ['ta' + sensorId]: target })
+  }
+}
+`
+
+  t.deepEqual(unresolved(classed), [], 'and a `static` class member binds its own name, the way every other class member of a CommonJS module does')
 })
 
 test('every name the worker modules call resolves', async (t) => {
@@ -289,6 +304,7 @@ test('every name the worker modules call resolves', async (t) => {
     'spec/hyperdb/index.js',
     'spec/hyperdb/messages.js',
     'stoker-address.js',
+    'workers/blower-mode.mjs',
     'workers/lid-detect.mjs',
     'workers/main.mjs',
     'workers/stoker-server.js',

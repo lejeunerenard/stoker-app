@@ -1,4 +1,4 @@
-import { isSensorField, isBlowerField, blowerFieldId, targetConfigKey, blowerNameConfigKey, TARGET_FIELD_PREFIX, LID_MODE_CONFIG_KEY, LID_AIR_CONFIG_PREFIX, lidAirConfigKey } from '../../field-names.mjs'
+import { isSensorField, isBlowerField, blowerFieldId, targetConfigKey, blowerNameConfigKey, TARGET_FIELD_PREFIX, LID_MODE_CONFIG_KEY, LID_AIR_CONFIG_PREFIX, lidAirConfigKey, BLOWER_MODE_CONFIG_PREFIX, blowerModeConfigKey } from '../../field-names.mjs'
 import { stokerAddress } from '../../stoker-address.js'
 const { toHex } = require('b4a')
 
@@ -185,6 +185,18 @@ export function stokerStore (state, emitter) {
         continue
       }
 
+      if (key.indexOf(BLOWER_MODE_CONFIG_PREFIX) === 0) {
+        if (value === '') continue
+
+        if (['auto', 'on', 'off'].indexOf(value) === -1) {
+          state.errors.push(`Blower setting ${value} is not a switch`)
+          continue
+        }
+
+        emitter.emit('store:set', key, value)
+        continue
+      }
+
       if (formKeys.indexOf(key) !== -1) {
         if (key === 'stokerIP') {
           if (value === '') continue
@@ -288,6 +300,7 @@ export function stokerStore (state, emitter) {
       const blowerId = isBlowerField(point.name) ? blowerFieldId(point.name) : null
       if (blowerId !== null) {
         if (!state.configAsked.has(`name:${blowerId}`)) readBlowerName(blowerId)
+        readLidSwitch(blowerModeConfigKey(blowerId))
       } else if (isSensorField(point.name) && !state.configAsked.has(point.name)) {
         readSensorConfig(point.name)
         readLidSwitch(lidAirConfigKey(point.name))

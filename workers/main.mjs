@@ -12,7 +12,8 @@ import storage from 'bare-storage'
 import StokerServer from './stoker-server.js'
 import { Store, toHex } from './store/index.mjs'
 import { LidDetect } from './lid-detect.mjs'
-import { LID_OPEN_STATE_PREFIX, lidOpenSensorFromKey, lidAirConfigKey, lidSensorFromAirKey, LID_AIR_CONFIG_PREFIX, LID_MODE_CONFIG_KEY, LID_REF_CONFIG_KEY } from '../field-names.mjs'
+import { applyBlowerModes } from './blower-mode.mjs'
+import { LID_OPEN_STATE_PREFIX, lidOpenSensorFromKey, lidAirConfigKey, lidSensorFromAirKey, LID_AIR_CONFIG_PREFIX, LID_MODE_CONFIG_KEY, LID_REF_CONFIG_KEY, BLOWER_MODE_CONFIG_PREFIX, blowerModeConfigKey, blowerModeFromKey } from '../field-names.mjs'
 import HRPC from '../spec/hrpc/index.js'
 
 console.log('Starting worker')
@@ -97,6 +98,19 @@ function watchLidAir (data) {
   }
 }
 
+const blowerModes = new Map()
+const blowerModeWatched = new Set()
+
+function watchBlowerMode (data) {
+  for (const blower of data.stoker.blowers || []) {
+    const key = blowerModeConfigKey(blower.id)
+    if (blowerModeWatched.has(key)) continue
+
+    blowerModeWatched.add(key)
+    store.onDidChange(key, (value) => blowerModes.set(blower.id, value))
+  }
+}
+
 // Register handlers synchronously: the renderer is already connected over the
 // bridge and can send (e.g. `store:get`) before any await resumes this module
 rpc.onStoreGet(async ({ key }) => {
@@ -107,7 +121,7 @@ rpc.onStoreSet(async ({ key, value }) => {
   // lid switches ride setIfChanged: a Save Settings that submits the current
   // option back over the persisted row should not rewrite it and ping every
   // watcher, once per sensor per submit, forever
-  if (key === LID_MODE_CONFIG_KEY || key.indexOf(LID_AIR_CONFIG_PREFIX) === 0) {
+  if (key === LID_MODE_CONFIG_KEY || key.indexOf(LID_AIR_CONFIG_PREFIX) === 0 || key.indexOf(BLOWER_MODE_CONFIG_PREFIX) === 0) {
     await store.setIfChanged(key, value)
 
     return { success: true }
@@ -206,6 +220,7 @@ stokerServer.on('data', async (data) => {
   try {
     await store.seedTargets(data)
     watchLidAir(data)
+    watchBlowerMode(data)
     const stamp = new Date()
     const lid = lidDetect.observe(data, stamp)
 
@@ -213,6 +228,10 @@ stokerServer.on('data', async (data) => {
 
     const recorded = await store.recordStoker(data, stamp, lid.open)
     await store.persistLidState(lid.perProbe, lid.open, Number(stamp))
+
+    const steered = await applyBlowerModes(store, stokerServer.stoker, blowerModes, data)
+    for (const steer of steered.applied) logDebug(`steered ${steer.name} to ${steer.sentinel}`)
+    for (const refusal of steered.refused) logDebug(`the stoker refused to steer ${refusal.name} to ${refusal.sentinel}`)
     logDebug(`recorded ${recorded.length} datapoints`)
 
     const { written, failed } = await store.recordBlowerNames(data.stoker.blowers)
@@ -402,6 +421,20 @@ try {
   console.log('lid boot setup error', err)
 }
 
+async function initBlowerModes () {
+  for (const row of await store.configRows(BLOWER_MODE_CONFIG_PREFIX)) {
+    // if (row.value === null) continue
+
+    blowerModes.set(blowerModeFromKey(row.key), row.value)
+  }
+}
+
+try {
+  await initBlowerModes()
+} catch (err) {
+  console.log('blower mode boot setup error', err)
+}
+
 if (stokerIP) {
   stokerServer.emit('stoker:setip', stokerIP)
 } else {
@@ -428,6 +461,8 @@ stokerServer.on('stoker:setip', async (ip) => {
 
       await store.set(row.key, null)
     }
+
+    await store.clearSentinels()
 
     await store.set('stokerIP', ip)
   } catch (err) {

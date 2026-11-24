@@ -3,7 +3,7 @@ import CorestoreStorage from 'hypercore-storage'
 import assert from 'assert'
 import def from '../../spec/hyperdb/index.js'
 import Timeseries from 'timeseries-db'
-import { BLOWER_FIELD_PREFIX, TARGET_FIELD_PREFIX, STOKER_TARGET_FIELD_PREFIX, targetConfigKey, blowerNameConfigKey, LID_OPEN_FIELD, isLidOpenField, lidOpenStateKey } from '../../field-names.mjs'
+import { BLOWER_FIELD_PREFIX, TARGET_FIELD_PREFIX, STOKER_TARGET_FIELD_PREFIX, targetConfigKey, blowerNameConfigKey, LID_OPEN_FIELD, isLidOpenField, lidOpenStateKey, BLOWER_SENTINEL_CONFIG_PREFIX, blowerSentinelConfigKey } from '../../field-names.mjs'
 import { ROLE_AIR } from '../lid-detect.mjs'
 
 const NS = 'stoker-app'
@@ -431,6 +431,27 @@ export class Store {
     }
 
     return written
+  }
+
+  async getSentinel (sensorName) {
+    return this.get(blowerSentinelConfigKey(sensorName))
+  }
+
+  async setSentinel (sensorName, value) {
+    return this.set(blowerSentinelConfigKey(sensorName), value)
+  }
+
+  async clearSentinels () {
+    let cleared = 0
+
+    for (const row of await this.configRows(BLOWER_SENTINEL_CONFIG_PREFIX)) {
+      if (row.value === null) continue
+
+      await this.set(row.key, null)
+      cleared += 1
+    }
+
+    return cleared
   }
 
   // config rows under a key prefix: what a restarted worker reads back before

@@ -73,3 +73,23 @@ export function lidAirConfigKey (sensorName) {
 export function lidSensorFromAirKey (key) {
   return key.slice(LID_AIR_CONFIG_PREFIX.length)
 }
+
+export const BLOWER_MODE_CONFIG_PREFIX = 'blower-mode:'
+
+export function blowerModeConfigKey (blowerId) {
+  return `${BLOWER_MODE_CONFIG_PREFIX}${blowerId}`
+}
+
+export function blowerModeFromKey (key) {
+  return key.slice(BLOWER_MODE_CONFIG_PREFIX.length)
+}
+
+export const BLOWER_SENTINEL_CONFIG_PREFIX = 'blower-sentinel:'
+
+export function blowerSentinelConfigKey (sensorName) {
+  return `${BLOWER_SENTINEL_CONFIG_PREFIX}${sensorName}`
+}
+
+export function blowerSentinelSensorFromKey (key) {
+  return key.slice(BLOWER_SENTINEL_CONFIG_PREFIX.length)
+}
