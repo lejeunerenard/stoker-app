@@ -84,6 +84,8 @@ export function blowerModeFromKey (key) {
   return key.slice(BLOWER_MODE_CONFIG_PREFIX.length)
 }
 
+export const BLOWER_MODES = ['auto', 'on', 'off', 'app']
+
 export const BLOWER_SENTINEL_CONFIG_PREFIX = 'blower-sentinel:'
 
 export function blowerSentinelConfigKey (sensorName) {

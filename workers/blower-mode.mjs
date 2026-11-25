@@ -3,18 +3,34 @@ import { targetConfigKey } from '../field-names.mjs'
 export const MIN_TARGET = 32
 export const ON_MARGIN = 75
 
-export function blowerSentinel (mode, sensor, appTarget) {
-  if (mode === 'off') return (Number.isFinite(sensor.tl) ? sensor.tl : MIN_TARGET) - 1
+function offSentinel (sensor) {
+  return (Number.isFinite(sensor.tl) ? sensor.tl : MIN_TARGET) - 1
+}
 
-  if (mode === 'auto') return Number.isFinite(appTarget) ? appTarget : null
-
-  if (mode !== 'on') return null
-
+function onSentinel (sensor, appTarget) {
   if (Number.isFinite(sensor.th)) return sensor.th
 
   const base = Number.isFinite(appTarget) ? appTarget : sensor.tc
 
   return Number.isFinite(base) ? base + ON_MARGIN : null
+}
+
+export function blowerSentinel (mode, sensor, appTarget) {
+  if (mode === 'off') return offSentinel(sensor)
+
+  if (mode === 'auto') return Number.isFinite(appTarget) ? appTarget : null
+
+  if (mode === 'on') return onSentinel(sensor, appTarget)
+
+  if (mode === 'app') {
+    if (!Number.isFinite(appTarget)) return null
+
+    if (!Number.isFinite(sensor.tc)) return null
+
+    return sensor.tc < appTarget ? onSentinel(sensor, appTarget) : offSentinel(sensor)
+  }
+
+  return null
 }
 
 export async function applyBlowerModes (store, stoker, modes, data) {

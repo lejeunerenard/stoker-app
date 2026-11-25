@@ -9,7 +9,8 @@ import {
   blowerModeConfigKey,
   blowerSentinelConfigKey,
   BLOWER_FIELD_PREFIX,
-  STOKER_TARGET_FIELD_PREFIX
+  STOKER_TARGET_FIELD_PREFIX,
+  BLOWER_MODES
 } from '../field-names.mjs'
 import StokerII from 'mock-rocks-bbq-stokerii'
 
@@ -518,6 +519,109 @@ test('blower mode - a refused write lands no row and is retried', async (t) => {
   stoker.close()
   device.close()
   await store.db.close()
+  t.end()
+})
+
+test('blower mode - app controlled forces on below the session target and off above', async (t) => {
+  const crossing = [
+    {
+      id: '5E00000000000001',
+      name: 'Cross_Probe',
+      target: 200,
+      low: 32,
+      high: 250,
+      blower: FIREBOX,
+      current: { type: 'increment', value: 150, amount: 40 }
+    }
+  ]
+
+  const device = grill(3412, crossing, [{ id: FIREBOX, name: 'Firebox' }])
+  const store = new Store({ path: await tmpDir(t) })
+  const session = await store.createSession({ name: 'app' })
+  const hex = toHex(session.id.key)
+  await store.set('currentSession', hex)
+  await store.set(blowerModeConfigKey(FIREBOX), 'app')
+  await store.set(targetConfigKey(hex, 'Cross_Probe'), 165)
+
+  const modes = new Map([[FIREBOX, 'app']])
+
+  const first = await device.poll()
+  for (const mode of BLOWER_MODES) {
+    t.notEqual(blowerSentinel(mode, sensorOf(first, 'Cross_Probe'), 165), null, `every switch the form offers (${mode}) produces a sentinel: BLOWER_MODES never outgrows blowerSentinel`)
+  }
+  t.is(blowerSentinel('app', sensorOf(first, 'Cross_Probe'), 165), 250, 'app below the session target posts the on sentinel at the probe high limit')
+
+  const steered = await applyBlowerModes(store, device.stoker, modes, first)
+  t.deepEqual(steered.applied, [{ name: 'Cross_Probe', sentinel: 250 }], 'the below-target probe is forced on')
+  t.is(device.posts.length, 1, 'one POST reached the handler')
+
+  const held = await device.poll()
+  t.is(blowerOf(held, FIREBOX).on, 1, 'the blower runs on the held face')
+  t.is(sensorOf(held, 'Cross_Probe').ta, 250, 'the device took the on sentinel')
+  t.is(sensorOf(held, 'Cross_Probe').tc, 190, 'the probe has climbed past the session target since the steer')
+  t.is(blowerSentinel('app', sensorOf(held, 'Cross_Probe'), 165), 31, 'app at or above the session target posts one under the floor')
+
+  const crossed = await applyBlowerModes(store, device.stoker, modes, held)
+  t.deepEqual(crossed.applied, [{ name: 'Cross_Probe', sentinel: 31 }], 'the crossed probe is forced off: app reads it above the target, not the device')
+  t.is(device.posts.length, 2, 'the flip posts once more')
+
+  t.is(blowerSentinel('app', sensorOf(first, 'Cross_Probe'), null), null, 'app with no saved target invents nothing')
+  t.is(blowerSentinel('app', { tc: NaN, tl: 32, th: 250 }, 165), null, 'app cannot compare a probe that reads no number')
+
+  const back = await device.poll()
+  t.is(blowerOf(back, FIREBOX).on, 0, 'the derived flag follows the flip: the fan is now held off')
+
+  await store.db.close()
+  device.close()
+  t.end()
+})
+
+test('blower mode - app controlled keeps a blower on if any probe reads below its target', async (t) => {
+  const split = [
+    {
+      id: '5F00000000000001',
+      name: 'Low_Probe',
+      target: 200,
+      low: 32,
+      high: 250,
+      blower: FIREBOX,
+      current: { type: 'fixed', value: 150 }
+    },
+    {
+      id: '5F00000000000002',
+      name: 'High_Probe',
+      target: 200,
+      low: 32,
+      high: 250,
+      blower: FIREBOX,
+      current: { type: 'fixed', value: 180 }
+    }
+  ]
+
+  const device = grill(3413, split, [{ id: FIREBOX, name: 'Firebox' }])
+  const store = new Store({ path: await tmpDir(t) })
+  const session = await store.createSession({ name: 'any below' })
+  const hex = toHex(session.id.key)
+  await store.set('currentSession', hex)
+  await store.set(blowerModeConfigKey(FIREBOX), 'app')
+  await store.set(targetConfigKey(hex, 'Low_Probe'), 165)
+  await store.set(targetConfigKey(hex, 'High_Probe'), 100)
+
+  const modes = new Map([[FIREBOX, 'app']])
+
+  const first = await device.poll()
+  const steered = await applyBlowerModes(store, device.stoker, modes, first)
+  t.deepEqual(steered.applied, [{ name: 'Low_Probe', sentinel: 250 }, { name: 'High_Probe', sentinel: 31 }], 'each probe is forced from its own session target: the below one on, the above one off')
+  t.is(device.posts.length, 1, 'both faces go out in one POST: the form takes every field together')
+  t.deepEqual(written(device.posts).flat().sort(), ['5F00000000000001', '5F00000000000002'], 'exactly the two probes of that blower')
+
+  const held = await device.poll()
+  t.is(sensorOf(held, 'Low_Probe').ta, 250, 'the below probe carries the on sentinel')
+  t.is(sensorOf(held, 'High_Probe').ta, 31, 'the above probe carries the off sentinel')
+  t.is(blowerOf(held, FIREBOX).on, 1, 'the blower stays on: the device runs it while ANY assigned probe satisfies tc < ta, so one held face is not enough to hold the blower')
+
+  await store.db.close()
+  device.close()
   t.end()
 })
 

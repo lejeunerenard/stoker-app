@@ -2,7 +2,7 @@ import html from 'choo/html'
 import { textField, numberField, selectField } from './components/fields'
 import { menuView } from './components/menu'
 import { renderLatest } from './latest-stats'
-import { isSensorField, isBlowerField, blowerFieldId, TARGET_FIELD_PREFIX, LID_MODE_CONFIG_KEY, lidAirConfigKey, blowerModeConfigKey } from '../../field-names.mjs'
+import { isSensorField, isBlowerField, blowerFieldId, TARGET_FIELD_PREFIX, LID_MODE_CONFIG_KEY, lidAirConfigKey, blowerModeConfigKey, BLOWER_MODES } from '../../field-names.mjs'
 
 export function mainView (state, emit) {
   // The chart (canvas) is on this route: open the live chart stream (no-op if
@@ -46,11 +46,15 @@ export function mainView (state, emit) {
     { value: 'auto', text: 'Auto' },
     { value: 'off', text: 'Off' }
   ]
-  const blowerModeOptions = [
-    { value: 'auto', text: 'Auto' },
-    { value: 'on', text: 'On' },
-    { value: 'off', text: 'Off' }
-  ]
+  const blowerModeText = {
+    auto: 'Auto',
+    on: 'On',
+    off: 'Off',
+    app: 'App Controlled'
+  }
+  const blowerModeOptions = BLOWER_MODES.map((value) => {
+    return { value: value, text: blowerModeText[value] }
+  })
 
   function selectedOf (key) {
     const value = formState[key]

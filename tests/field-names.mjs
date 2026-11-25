@@ -22,7 +22,8 @@ import {
   blowerModeFromKey,
   BLOWER_SENTINEL_CONFIG_PREFIX,
   blowerSentinelConfigKey,
-  blowerSentinelSensorFromKey
+  blowerSentinelSensorFromKey,
+  BLOWER_MODES
 } from '../field-names.mjs'
 
 const blower = `${BLOWER_FIELD_PREFIX}500000002BEE5C3A`
@@ -89,6 +90,9 @@ test('field names - a field is exactly one kind', (t) => {
     t.equal(isSensorField(blowerModeConfigKey(blowerId)), false, 'a mode row key never reads as a sensor field, so it can grow no stats or chart row')
     t.equal(blowerFieldId(blowerModeConfigKey(blowerId)) !== blowerId, true, 'and it never names a blower flag series: the flag is `blower-` straight to the id')
     t.equal(isSensorField(blowerSentinelConfigKey('BGE_Temp')), false, 'and a sentinel row key never reads as a sensor either: neither prefix can grow a stats or chart row')
+    t.deepEqual(BLOWER_MODES, ['auto', 'on', 'off', 'app'], 'the selectable mode values are one list every surface shares: the form option and the submit whitelist never drift apart')
+    t.equal(BLOWER_MODES.indexOf('app') !== -1, true, 'the app-controlled mode is a switch the form may offer and the submit accepts')
+    t.equal(BLOWER_MODES.indexOf('manual') === -1, true, 'a value off this list is not a blower switch')
 
     t.end()
   })
