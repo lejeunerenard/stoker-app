@@ -1,8 +1,10 @@
 const test = require('tape')
 const Stoker = require('../workers/stoker')
-const { default: MockStokerII } = require('mock-rocks-bbq-stokerii')
+const { default: MockStokerII, submit } = require('mock-rocks-bbq-stokerii')
+const querystring = require('querystring')
 const { setTimeout } = require('timers/promises')
 const http = require('http')
+const net = require('net')
 
 const PROBE_ID = '5D000012BCE31030'
 const BLOWER_ID = '500000002BEE5C3A'
@@ -31,6 +33,78 @@ const refusing = (status, page) => {
     request.on('end', () => {
       response.statusCode = status
       response.end(page)
+    })
+  })
+
+  return server
+}
+
+const DEVICE = {
+  stoker: {
+    version: '11.0.2.1',
+    sensors: [
+      {
+        id: PROBE_ID,
+        name: 'Meat_Probe',
+        al: 0,
+        ta: 165.0,
+        th: 155.0,
+        tl: 32.0,
+        tc: 64.8,
+        blower: null
+      }
+    ],
+    blowers: [
+      {
+        id: BLOWER_ID,
+        name: 'Firebox',
+        on: 1
+      }
+    ]
+  }
+}
+
+const answering = (payload) => {
+  const server = net.createServer((socket) => {
+    let answered = false
+    socket.on('data', (chunk) => {
+      if (answered) return
+
+      answered = true
+      socket.write('HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n')
+      socket.write(JSON.stringify(payload))
+      socket.end()
+    })
+  })
+
+  return server
+}
+
+const silent = () => {
+  const server = net.createServer()
+
+  return server
+}
+
+const posting = (page, captured) => {
+  const server = net.createServer((socket) => {
+    let request = ''
+    socket.on('data', (chunk) => {
+      request += chunk.toString()
+
+      const head = request.indexOf('\r\n\r\n')
+      if (head === -1) return
+
+      const announced = request.match(/content-length:\s*(\d+)/i)
+      if (announced === null) return
+
+      if (Buffer.byteLength(request) - head - 4 < Number(announced[1])) return
+
+      captured.push(request)
+      socket.write('HTTP/1.0 200 OK')
+      socket.write('\r\nContent-Type: text/html\r\n\r\n')
+      socket.write(page)
+      socket.end()
     })
   })
 
@@ -189,6 +263,65 @@ test('Stoker', (t) => {
     t.is(report.sensors[0].ta, 31, 'the next poll reports the first probe at the batch value')
     t.is(report.sensors[1].ta, 31, 'and the second at the same value: both were written by the one POST')
     t.is(report.blowers[0].on, 0, 'the blower is only still because both of its probes moved: a one-probe write would not have been enough')
+
+    s.close()
+    server.close()
+    t.end()
+  })
+
+  t.test('no content length', async (t) => {
+    const server = answering(DEVICE).listen(3343, '127.0.0.1')
+    const s = new Stoker('127.0.0.1:3343', 60 * 1000)
+    const watched = watching(s)
+
+    await s.getData()
+
+    t.is(watched.polls.length, 1, 'an answer with no content length yields one poll')
+    t.is(watched.errors.length, 0, 'and its body is not read as empty')
+    t.is(watched.polls[0].stoker.version, '11.0.2.1', 'the payload that arrived is the device payload')
+    t.is(watched.polls[0].stoker.sensors[0].tc, 64.8, 'as is the probe in it')
+    t.is(watched.polls[0].stoker.sensors[0].blower, null, 'as is a probe that is on no blower')
+    t.is(watched.polls[0].stoker.blowers[0].on, 1, 'and the blower the device says is running')
+
+    s.close()
+    server.close()
+    t.end()
+  })
+
+  t.test('write framing', async (t) => {
+    const captured = []
+    const server = posting(submit, captured).listen(3346, '127.0.0.1')
+    const s = new Stoker('127.0.0.1:3346', 15 * 60 * 1000)
+    const watched = watching(s)
+
+    const form = { [PROBE_ID]: 250 }
+
+    await s.setTargets(form)
+
+    const announced = captured[0].match(/content-length:\s*(\d+)/i)
+    t.ok(announced !== null, 'the form is announced with its length')
+    t.is(Number(announced[1]), Buffer.byteLength(querystring.stringify({ [`ta${PROBE_ID}`]: 250 })), 'and that length is the bytes of the form, not its characters')
+    t.is(captured[0].toLowerCase().indexOf('transfer-encoding'), -1, 'and the body is not chunked, which the device cannot read')
+    t.ok(captured[0].indexOf(querystring.stringify({ [`ta${PROBE_ID}`]: 250 })) !== -1, 'as is the whole form behind the announcement')
+    t.is(watched.posts.length, 1, 'and the write is taken on that framing')
+
+    s.close()
+    server.close()
+    t.end()
+  })
+
+  t.test('timeout', async (t) => {
+    const server = silent().listen(3344, '127.0.0.1')
+    const s = new Stoker('127.0.0.1:3344', 15 * 60 * 1000)
+    const watched = watching(s)
+
+    const errored = new Promise((resolve) => s.on('error', resolve))
+    s.getData()
+    const err = await Promise.race([errored, setTimeout(20000, null)])
+
+    t.ok(err !== null, 'an answer that never arrives is said on the error channel')
+    t.is(err.name, 'TimeoutError', 'as a timeout both fetch runtimes raise')
+    t.is(watched.polls.length, 0, 'and no poll is made up for it')
 
     s.close()
     server.close()

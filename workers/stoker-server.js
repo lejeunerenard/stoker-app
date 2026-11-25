@@ -2,6 +2,38 @@ const Stoker = require('./stoker')
 const { stokerAddress } = require('../stoker-address')
 const { EventEmitter } = require('events')
 
+const NOT_FOUND_CODES = [
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ECONNABORTED',
+  'ENOTFOUND',
+  'EHOSTUNREACH',
+  'EHOSTDOWN',
+  'ETIMEDOUT',
+  'ERR_INVALID_URL',
+  'NETWORK_ERROR'
+]
+
+const NOT_FOUND_NAMES = ['AbortError', 'TimeoutError']
+
+const unreachable = function (e) {
+  const seen = new WeakSet()
+
+  while (e !== null && e !== undefined) {
+    if (typeof e !== 'object') return false
+    if (seen.has(e)) return false
+
+    seen.add(e)
+
+    if (typeof e.code === 'string' && NOT_FOUND_CODES.indexOf(e.code) !== -1) return true
+    if (NOT_FOUND_NAMES.indexOf(e.name) !== -1) return true
+
+    e = e.cause
+  }
+
+  return false
+}
+
 class StokerServer extends EventEmitter {
   constructor () {
     super()
@@ -36,7 +68,7 @@ class StokerServer extends EventEmitter {
       this.stoker.on('error', (e) => {
         // the address is validated before a stoker is built, so a refused
         // connection is what an unreachable grill reports
-        if (e.code === 'EHOSTUNREACH' || e.code === 'EHOSTDOWN' || e.code === 'ETIMEDOUT' || e.code === 'ECONNABORTED' || e.code === 'ECONNREFUSED' || e.code === 'ENOTFOUND' || e.code === 'ERR_INVALID_URL') {
+        if (unreachable(e)) {
           this.emit('stoker:not-found')
         } else {
           this.emit('stoker:error', {

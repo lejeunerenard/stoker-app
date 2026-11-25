@@ -1,12 +1,45 @@
 const { EventEmitter } = require('events')
 const querystring = require('querystring')
-const http = require('http')
+const fetch = require('#fetch')
+const { AbortSignal } = require('#abort-controller')
 
 const ACCEPTED_WRITE_MARKER = 'Completed setting new configuration'
+const REQUEST_TIMEOUT = 5 * 1000
+const MESSAGE_BODY_LIMIT = 200
 
 class Stoker extends EventEmitter {
   static isAcceptedWrite (html) {
     return html.indexOf(ACCEPTED_WRITE_MARKER) !== -1
+  }
+
+  static async request (url, init = {}) {
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT), redirect: 'manual' })
+
+    return { status: res.status, body: await res.text() }
+  }
+
+  static refused (response, reason = null) {
+    let detail = response.body
+    try {
+      const data = JSON.parse(response.body)
+      if (data && data.error) detail = String(data.error)
+    } catch {}
+
+    if (detail === '') detail = `stoker returned ${response.status}`
+
+    const err = new Error(reason === null
+      ? detail.slice(0, MESSAGE_BODY_LIMIT)
+      : `${reason}: ${detail.slice(0, MESSAGE_BODY_LIMIT)}`)
+    err.statusCode = response.status
+
+    return err
+  }
+
+  static unreadable (url, body, cause) {
+    const err = new Error(`stoker at ${url} answered something that is not json: ${body.slice(0, MESSAGE_BODY_LIMIT)}`)
+    err.cause = cause
+
+    return err
   }
 
   constructor (ip, pollPeriod = 5 * 1000) {
@@ -31,43 +64,30 @@ class Stoker extends EventEmitter {
   }
 
   async getData () {
-    const response = await new Promise((resolve, reject) => {
-      http.request('http://' + this.ip + '/stoker.json?version=true',
-        { responseType: 'json' })
-        .setTimeout(5 * 1000)
-        .on('response', (res) => {
-          // TODO Handle real error HTTP status codes from stoker
-          // Currently the error handling is mock-rocks-bbq-stokerii specific
-          let json = ''
-          res
-            .on('data', (chunk) => {
-              json += chunk.toString()
-            })
-            .on('end', () => {
-              let data
-              try {
-                data = JSON.parse(json)
-              } catch (err) {
-                reject(err)
-                return
-              }
-              if (res.statusCode !== 200) {
-                reject(data.error)
-              } else {
-                resolve(data)
-              }
-            })
-        })
-        .on('error', (e) => reject(e))
-        .end()
-    }).catch((e) => {
-      this.emit('error', e)
-    })
-    if (!response) return
+    if (this.closed) return
 
-    this.state = response
+    const url = `http://${this.ip}/stoker.json?version=true`
 
-    const data = Object.assign({}, response, { timestamp: (new Date()).toISOString() })
+    let state
+    try {
+      const response = await Stoker.request(url)
+      if (response.status !== 200) throw Stoker.refused(response)
+      try {
+        state = JSON.parse(response.body)
+      } catch (err) {
+        throw Stoker.unreadable(url, response.body, err)
+      }
+    } catch (err) {
+      if (!this.closed) this.emit('error', err)
+
+      return
+    }
+
+    if (this.closed) return
+
+    this.state = state
+
+    const data = Object.assign({}, state, { timestamp: (new Date()).toISOString() })
     if (data.stoker.sensors) {
       for (let i = 0; i < data.stoker.sensors.length; i++) {
         data.stoker.sensors[i].tempTarget = data.stoker.sensors[i].ta
@@ -83,41 +103,39 @@ class Stoker extends EventEmitter {
   }
 
   async post (form) {
-    const body = querystring.stringify(form)
+    const url = `http://${this.ip}/stoker.Post_Handler`
 
-    return await new Promise((resolve, reject) => {
-      http.request('http://' + this.ip + '/stoker.Post_Handler', {
+    const fields = {}
+    for (const name of Object.keys(form)) {
+      fields[name] = String(form[name])
+    }
+    const body = querystring.stringify(fields)
+
+    try {
+      const response = await Stoker.request(url, {
         method: 'POST',
+        body: body,
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
-          'Content-Length': Buffer.byteLength(body)
-        },
-        responseType: 'text'
+          'Content-Length': String(body.length)
+        }
       })
-        .setTimeout(5 * 1000)
-        .on('response', (res) => {
-          let html = ''
-          res
-            .on('data', (chunk) => {
-              html += chunk.toString()
-            })
-            .on('end', () => {
-              if (res.statusCode !== 200) {
-                reject(new Error(`stoker refused the write: ${html}`))
-              } else if (!Stoker.isAcceptedWrite(html)) {
-                reject(new Error(`stoker did not accept the configuration: ${html}`))
-              } else {
-                this.emit('post', form)
-                resolve()
-              }
-            })
-        })
-        .on('error', (e) => reject(e))
-        .end(body)
-    }).catch((e) => {
-      this.emit('error', e)
-      throw e
-    })
+      if (response.status !== 200) {
+        throw Stoker.refused(response, 'stoker refused the write')
+      }
+
+      if (!Stoker.isAcceptedWrite(response.body)) {
+        throw Stoker.refused(response, 'stoker did not accept the configuration')
+      }
+
+      if (this.closed) return
+
+      this.emit('post', form)
+    } catch (err) {
+      if (!this.closed) this.emit('error', err)
+
+      throw err
+    }
   }
 
   // the stoker's form takes every field at once, so a batch of probe targets is
